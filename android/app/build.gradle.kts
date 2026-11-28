@@ -1,3 +1,6 @@
+import java.security.KeyStore
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -31,11 +34,35 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
+            // The published APKs use this key. A different signer needs an upgrade plan.
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+}
+
+val tallyReleaseSigner = android.signingConfigs.getByName("debug")
+val verifyTallyReleaseSigning by tasks.registering {
+    doLast {
+        val keystore = tallyReleaseSigner.storeFile
+        check(keystore?.isFile == true) {
+            "Restore the original Tally signing keystore before building a release."
+        }
+        val certificate = KeyStore.getInstance(
+            keystore,
+            tallyReleaseSigner.storePassword!!.toCharArray(),
+        ).getCertificate(tallyReleaseSigner.keyAlias)
+        check(certificate != null) { "The Tally signing certificate is missing." }
+        val fingerprint = MessageDigest.getInstance("SHA-256")
+            .digest(certificate.encoded)
+            .joinToString("") { "%02x".format(it) }
+        check(fingerprint == "ba1a28037ed2eae0f11ddc511f08b2bdbc9724ec3883bf70b6805ea6c14e69e2") {
+            "This signing key does not match published Tally releases."
+        }
+    }
+}
+
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn(verifyTallyReleaseSigning)
 }
 
 kotlin {

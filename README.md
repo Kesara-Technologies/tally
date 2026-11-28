@@ -34,6 +34,8 @@ Tally stores financial data on your device. Tap **Analysis → Backup & restore 
 
 To move to a new device or recover a ledger, select **Restore backup** and choose the JSON file. Tally validates the file and shows a confirmation before replacing the current ledger.
 
+Use the manual JSON export for Android backups. Tally excludes the private ledger from Android cloud backup and device transfer. Restore accepts JSON files up to 32 MiB. If the local ledger cannot open, **Restore backup** is also available on the startup error screen.
+
 ## AI disclosure
 
 OpenAI Codex assisted with writing Tally's app code, tests, and documentation. The app calculates balances, budget progress, and spending insights on your device using your ledger.
@@ -61,7 +63,11 @@ Build the signed release APK with the project's current development signing conf
 flutter build apk --release
 ```
 
-The build writes the APK to `build/app/outputs/flutter-apk/app-release.apk`. Android updates require an APK signed with the same key as the installed app.
+The build writes the APK to `build/app/outputs/flutter-apk/app-release.apk`. Release builds verify that the signing certificate matches the published APKs. Keep a protected backup of the original `~/.android/debug.keystore` outside this repository. A newly generated development key cannot sign an update for existing installs.
+
+Before changing the signing key, test upgrades from the published APK at every supported Android version. If a signing change cannot update an existing install, provide an explicit export, reinstall, and restore path before publishing.
+
+For browser development, use localhost or HTTPS with a browser that supports Web Locks. If two tabs are open, a stale tab asks you to reload before it can save.
 
 ## Source layout
 

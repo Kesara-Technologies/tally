@@ -8,6 +8,7 @@ import 'data/ledger.dart';
 import 'data/storage.dart';
 import 'ui/accounts.dart';
 import 'ui/analysis.dart';
+import 'ui/backup_panel.dart';
 import 'ui/design.dart';
 import 'ui/transactions.dart';
 
@@ -38,7 +39,10 @@ class _TallyAppState extends State<TallyApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _refreshSystemColours();
+    if (state == AppLifecycleState.resumed) {
+      widget.ledger.refreshDate();
+      _refreshSystemColours();
+    }
   }
 
   Future<void> _refreshSystemColours() async {
@@ -96,18 +100,29 @@ class _TallyAppState extends State<TallyApp> with WidgetsBindingObserver {
             return Scaffold(
               body: SafeArea(
                 child: Center(
-                  child: Padding(
+                  child: SingleChildScrollView(
                     padding: const EdgeInsets.all(20),
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 420),
-                      child: EmptyPanel(
-                        icon: Icons.error_outline_rounded,
-                        title: 'Couldn’t open your ledger',
-                        message: 'Your saved data could not be read. Try opening it again.',
-                        action: 'Try again',
-                        onAction: () => setState(() {
-                          _loading = widget.ledger.load();
-                        }),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const EmptyPanel(
+                            icon: Icons.error_outline_rounded,
+                            title: 'Couldn’t open your ledger',
+                            message: 'Try opening it again or restore a saved backup.',
+                          ),
+                          const SizedBox(height: 12),
+                          BackupPanel(
+                            onRetry: () => setState(() {
+                              _loading = widget.ledger.load();
+                            }),
+                            onRestored: () => setState(() {
+                              _loading = Future<void>.value();
+                            }),
+                          ),
+                        ],
                       ),
                     ),
                   ),

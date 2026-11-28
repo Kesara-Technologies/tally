@@ -751,7 +751,7 @@ class _AdjustmentPageState extends State<_AdjustmentPage> {
         parseMoney(_balance.text, signed: true)!,
         _reason.text,
       );
-      if (!mounted) return;
+      if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
       Navigator.pop(context);
       feedback(context, 'Balance adjustment recorded');
     } catch (error) {

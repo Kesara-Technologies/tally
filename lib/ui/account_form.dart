@@ -96,7 +96,7 @@ class _AccountFormState extends State<AccountForm> {
     });
     try {
       await ledger.putAccount(account);
-      if (!mounted) return;
+      if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
       Navigator.pop(context, account.id);
       feedback(context, _editing ? 'Account updated' : 'Account created');
     } catch (error) {

@@ -34,6 +34,7 @@ class MemoryStorage implements LedgerStorage {
 
 class BackupPicker extends FilePickerPlatform {
   Uint8List? saved;
+  BackupFile? selected;
 
   @override
   Future<Uri?> saveFile({
@@ -66,13 +67,19 @@ class BackupPicker extends FilePickerPlatform {
     WindowsOptions windowsOptions = const WindowsOptions(),
     LinuxOptions linuxOptions = const LinuxOptions(),
     WebOptions webOptions = const WebOptions(),
-  }) async => saved == null ? null : BackupFile(saved!);
+  }) async {
+    expect(type, FileType.custom);
+    expect(allowedExtensions, ['json']);
+    return selected ?? (saved == null ? null : BackupFile(saved!));
+  }
 }
 
 final class BackupFile extends PlatformFile {
-  BackupFile(this.bytes);
+  BackupFile(this.bytes, {this.reportedLength});
 
   final Uint8List bytes;
+  final int? reportedLength;
+  bool didRead = false;
 
   @override
   String get name => 'tally-backup.json';
@@ -81,19 +88,25 @@ final class BackupFile extends PlatformFile {
   Uri get uri => Uri.file('/backup/$name');
 
   @override
-  Never get xFile => throw UnsupportedError('Use readAsBytes');
+  Never get xFile => throw UnsupportedError('Use readAsByteStream');
 
   @override
   int lengthSync() => bytes.length;
 
   @override
-  Future<int> length() async => bytes.length;
+  Future<int> length() async => reportedLength ?? bytes.length;
 
   @override
-  Future<Uint8List> readAsBytes() async => bytes;
+  Future<Uint8List> readAsBytes() async {
+    didRead = true;
+    return bytes;
+  }
 
   @override
-  Stream<Uint8List> readAsByteStream() => Stream.value(bytes);
+  Stream<Uint8List> readAsByteStream() {
+    didRead = true;
+    return Stream.value(bytes);
+  }
 }
 
 final testNow = DateTime(2026, 11, 18, 15, 42);
@@ -774,6 +787,118 @@ void main() {
     expect(reopened.exportBackup(), original);
     reopened.dispose();
   });
+
+  testWidgets('startup recovery rejects oversized files and restores backups', (
+    tester,
+  ) async {
+    final previousPicker = FilePickerPlatform.instance;
+    final picker = BackupPicker();
+    FilePickerPlatform.instance = picker;
+    addTearDown(() => FilePickerPlatform.instance = previousPicker);
+
+    final storage = MemoryStorage()..data = 'damaged JSON';
+    final ledger = Ledger(storage, clock: () => testNow);
+    await launch(tester, ledger);
+    expect(find.text('Couldn’t open your ledger'), findsOneWidget);
+    final tooLarge = BackupFile(Uint8List(0), reportedLength: 33 * 1024 * 1024);
+    picker.selected = tooLarge;
+    final restore = find.text('Restore backup');
+    await tap(tester, restore);
+    expect(tooLarge.didRead, isFalse);
+    expect(storage.data, 'damaged JSON');
+
+    final existing = Ledger(populatedStorage(), clock: () => testNow);
+    await existing.load();
+    picker.selected = BackupFile(existing.exportBackup());
+    existing.dispose();
+    await tap(tester, restore);
+    expect(find.text('Restore this backup?'), findsOneWidget);
+    await tap(tester, find.text('Cancel'));
+    expect(storage.data, 'damaged JSON');
+    await tap(tester, restore);
+    await tap(
+      tester,
+      find.descendant(of: find.byType(AlertDialog), matching: restore),
+    );
+    expect(find.text('Couldn’t open your ledger'), findsNothing);
+    expect(find.text('Transactions'), findsWidgets);
+    expect(ledger.accounts, hasLength(3));
+  });
+
+  testWidgets('cash flow refreshes when resuming on a new date', (
+    tester,
+  ) async {
+    var now = DateTime(2026, 11, 30, 23, 59);
+    final ledger = Ledger(populatedStorage(), clock: () => now);
+    await launch(tester, ledger);
+    expect(find.text('1 Nov – Today'), findsOneWidget);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    now = DateTime(2026, 12, 1, 0, 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('1 Nov – Today'), findsNothing);
+    expect(find.text('1 Dec 2026 · Today'), findsOneWidget);
+  });
+
+  testWidgets('finishing a save after Back keeps transaction details open', (
+    tester,
+  ) async {
+    final storage = populatedStorage();
+    final ledger = Ledger(storage, clock: () => testNow);
+    await launch(tester, ledger);
+    await tap(tester, find.text('Salary'));
+    final edit = find.text('Edit Transaction');
+    await tester.scrollUntilVisible(edit, 180);
+    await tap(tester, edit);
+    final gate = Completer<void>();
+    storage.writeDelay = gate.future;
+    await tester.tap(find.text('Save Changes'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pump();
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Transaction details'), findsOneWidget);
+  });
+
+  test(
+    'future transactions cannot replace the ledger through restore',
+    () async {
+      final storage = populatedStorage();
+      final ledger = Ledger(storage, clock: () => testNow);
+      addTearDown(ledger.dispose);
+      await ledger.load();
+      final before = storage.data;
+      final sorted = ledger.entries;
+      final backup = LedgerSnapshot(
+        accounts: ledger.accounts,
+        entries: [
+          Entry(
+            id: 'future-payday',
+            type: EntryType.income,
+            name: 'Future paycheck',
+            amount: 5000,
+            accountId: ledger.accounts.first.id,
+            category: Category.salary,
+            date: testNow.add(const Duration(hours: 1)),
+            startsPayPeriod: true,
+          ),
+        ],
+        budgets: [],
+        hidden: false,
+      );
+      await expectLater(
+        ledger.restoreBackup(LedgerSnapshot.fromBackup(backup.toBackup())),
+        throwsA(isA<LedgerException>()),
+      );
+      expect(storage.data, before);
+      await ledger.togglePrivacy();
+      expect(ledger.entries, same(sorted));
+      await ledger.deleteEntry(sorted.first.id);
+      expect(ledger.entries, isNot(same(sorted)));
+      expect(ledger.entries, hasLength(sorted.length - 1));
+    },
+  );
 
   test('invalid and incompatible backup files are rejected', () async {
     final ledger = Ledger(populatedStorage(), clock: () => testNow);

@@ -7,10 +7,20 @@ abstract interface class LedgerStorage {
   Future<void> write(String data);
 }
 
+class LedgerStorageException implements Exception {
+  const LedgerStorageException(this.message);
+  final String message;
+}
+
 class LocalLedgerStorage implements LedgerStorage {
-  @override
-  Future<String?> read() => platform.readLedger();
+  String? _lastRead;
 
   @override
-  Future<void> write(String data) => platform.writeLedger(data);
+  Future<String?> read() async => _lastRead = await platform.readLedger();
+
+  @override
+  Future<void> write(String data) async {
+    await platform.writeLedger(data, expected: _lastRead);
+    _lastRead = data;
+  }
 }

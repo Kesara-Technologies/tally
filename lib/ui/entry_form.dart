@@ -254,7 +254,7 @@ class _EntryFormState extends State<EntryForm> {
     setState(() => _saving = true);
     try {
       await ledger.putEntry(entry);
-      if (!mounted) return;
+      if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
       Navigator.pop(context);
       feedback(
         context,

@@ -56,7 +56,7 @@ class _BudgetFormState extends State<BudgetForm> {
           _categoryLimit ? _category : null,
         ),
       );
-      if (!mounted) return;
+      if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
       Navigator.pop(context);
       feedback(
         context,
@@ -467,7 +467,7 @@ class _BudgetDetailsState extends State<BudgetDetails> {
     setState(() => _deleting = true);
     try {
       await ledger.deleteBudget(widget.id);
-      if (!mounted) return;
+      if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
       Navigator.pop(context);
       feedback(context, 'Budget deleted');
     } catch (error) {

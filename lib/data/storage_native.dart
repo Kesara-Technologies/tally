@@ -12,7 +12,7 @@ Future<String?> readLedger() async {
   return await file.exists() ? file.readAsString() : null;
 }
 
-Future<void> writeLedger(String data) async {
+Future<void> writeLedger(String data, {required String? expected}) async {
   final file = await _ledgerFile();
   await file.parent.create(recursive: true);
   final pending = File('${file.path}.pending');

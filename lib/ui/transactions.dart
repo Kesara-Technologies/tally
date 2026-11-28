@@ -53,7 +53,12 @@ class _TransactionsViewState extends State<TransactionsView> {
     if (mounted && result != null) setState(() => _filters = result);
   }
 
-  bool _matches(Entry entry, Ledger ledger) {
+  bool _matches(
+    Entry entry,
+    Ledger ledger,
+    List<String> terms,
+    int? signedAmount,
+  ) {
     final account = widget.accountId ?? _filters.account;
     if (account != null && !entry.involves(account)) return false;
     if (_type != null && entry.type != _type) return false;
@@ -71,21 +76,14 @@ class _TransactionsViewState extends State<TransactionsView> {
         ).contains(entry.date)) {
       return false;
     }
-    final query = _search.text.trim().toLowerCase();
-    if (query.isEmpty) return true;
-    if (!ledger.hidden && RegExp(r'^[+−-]?£?\d[\d,.]*$').hasMatch(query)) {
-      final amount = parseMoney(query, signed: true);
-      if (amount != null) {
-        if (query.startsWith('-') || query.startsWith('−')) {
-          return (entry.type == EntryType.expense && entry.amount == -amount) ||
-              (entry.type == EntryType.adjustment && entry.amount == amount);
-        }
-        if (query.startsWith('+')) {
-          return (entry.type == EntryType.income ||
-                  entry.type == EntryType.adjustment) &&
-              entry.amount == amount;
-        }
+    if (terms.isEmpty) return true;
+    if (signedAmount != null) {
+      if (entry.type == EntryType.adjustment) {
+        return entry.amount == signedAmount;
       }
+      return entry.type ==
+              (signedAmount < 0 ? EntryType.expense : EntryType.income) &&
+          entry.amount == signedAmount.abs();
     }
     final fields = [
       entry.name,
@@ -102,20 +100,26 @@ class _TransactionsViewState extends State<TransactionsView> {
       ],
     ].join(' ').toLowerCase();
     final indexed = fields.replaceAll(',', '').replaceAll('’', "'");
-    return query
-        .replaceAll(',', '')
-        .replaceAll('’', "'")
-        .split(RegExp(r'\s+'))
-        .every(indexed.contains);
+    return terms.every(indexed.contains);
   }
 
   @override
   Widget build(BuildContext context) {
     final ledger = LedgerScope.of(context);
+    final query = _search.text.trim().toLowerCase();
+    final signedAmount =
+        !ledger.hidden && RegExp(r'^[+−-]£?\d[\d,.]*$').hasMatch(query)
+        ? parseMoney(query, signed: true)
+        : null;
+    final terms = query.isEmpty
+        ? const <String>[]
+        : query.replaceAll(',', '').replaceAll('’', "'").split(RegExp(r'\s+'));
     final all = ledger.entries.where(
       (entry) => widget.accountId == null || entry.involves(widget.accountId!),
     );
-    final filtered = all.where((entry) => _matches(entry, ledger)).toList();
+    final filtered = all.where(
+      (entry) => _matches(entry, ledger, terms, signedAmount),
+    );
     final groups = <DateTime, List<Entry>>{};
     for (final entry in filtered) {
       final key = DateUtils.dateOnly(entry.date);
@@ -216,7 +220,7 @@ class _TransactionsViewState extends State<TransactionsView> {
                       ],
                       const SizedBox(height: 19),
                       SectionTitle(
-                        _search.text.trim().isNotEmpty
+                        query.isNotEmpty
                             ? 'Search results'
                             : 'Transaction history',
                         action: _filters.active ? 'Clear filters' : null,
@@ -545,7 +549,7 @@ class _TransactionDetailsState extends State<TransactionDetails> {
     setState(() => _deleting = true);
     try {
       await ledger.deleteEntry(widget.id);
-      if (!mounted) return;
+      if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
       Navigator.pop(context);
       feedback(context, 'Transaction deleted');
     } catch (error) {

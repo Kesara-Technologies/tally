@@ -17,15 +17,19 @@ class LedgerException implements Exception {
 
 class Ledger extends ChangeNotifier {
   Ledger(this._storage, {DateTime Function()? clock})
-    : _clock = clock ?? DateTime.now;
+    : _clock = clock ?? DateTime.now {
+    _displayDay = localDay(now);
+  }
 
   final LedgerStorage _storage;
   final DateTime Function() _clock;
   List<Account> _accounts = [];
   List<Entry> _entries = [];
+  List<Entry>? _sortedEntries;
   List<Budget> _budgets = [];
   bool _hidden = false;
   bool _disposed = false;
+  late DateTime _displayDay;
   Future<void> _pending = Future.value();
 
   DateTime get now => _clock();
@@ -34,8 +38,9 @@ class Ledger extends ChangeNotifier {
   List<Account> get activeAccounts =>
       _accounts.where((account) => !account.archived).toList();
   List<Budget> get budgets => List.unmodifiable(_budgets);
-  List<Entry> get entries =>
-      [..._entries]..sort((a, b) => b.date.compareTo(a.date));
+  List<Entry> get entries => _sortedEntries ??= List.unmodifiable(
+    [..._entries]..sort((a, b) => b.date.compareTo(a.date)),
+  );
   List<Account> get includedAccounts =>
       activeAccounts.where((account) => account.included).toList();
   int get totalBalance =>
@@ -52,6 +57,13 @@ class Ledger extends ChangeNotifier {
       _entries.where((item) => item.id == id).firstOrNull;
   Budget? budget(String id) =>
       _budgets.where((item) => item.id == id).firstOrNull;
+
+  void refreshDate() {
+    final today = localDay(now);
+    if (_disposed || _displayDay == today) return;
+    _displayDay = today;
+    notifyListeners();
+  }
 
   Future<void> load() async {
     final source = await _storage.read();
@@ -82,6 +94,8 @@ class Ledger extends ChangeNotifier {
     );
     try {
       await _storage.write(jsonEncode(snapshot.toJson()));
+    } on LedgerStorageException catch (error) {
+      throw LedgerException(error.message);
     } catch (_) {
       throw const LedgerException(
         'Your changes could not be saved. Try again.',
@@ -93,6 +107,7 @@ class Ledger extends ChangeNotifier {
 
   void _applySnapshot(LedgerSnapshot snapshot) {
     _accounts = snapshot.accounts;
+    if (!identical(_entries, snapshot.entries)) _sortedEntries = null;
     _entries = snapshot.entries;
     _budgets = snapshot.budgets;
     _hidden = snapshot.hidden;
@@ -105,14 +120,20 @@ class Ledger extends ChangeNotifier {
     hidden: _hidden,
   ).toBackup();
 
-  Future<void> restoreBackup(LedgerSnapshot backup) => _serial(
-    () => _save(
+  Future<void> restoreBackup(LedgerSnapshot backup) => _serial(() {
+    final current = now;
+    if (backup.entries.any((entry) => entry.date.isAfter(current))) {
+      throw const LedgerException(
+        'This backup contains a future transaction. Check its dates and your device clock.',
+      );
+    }
+    return _save(
       accounts: backup.accounts,
       entries: backup.entries,
       budgets: backup.budgets,
       hidden: backup.hidden,
-    ),
-  );
+    );
+  });
 
   Future<void> _serial(Future<void> Function() action) {
     final result = _pending.then((_) => action());

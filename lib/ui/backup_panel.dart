@@ -1,14 +1,23 @@
+import 'dart:typed_data';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../data/ledger.dart';
 import '../data/ledger_snapshot.dart';
+import 'backup_picker_options.dart'
+    if (dart.library.js_interop) 'backup_picker_options_web.dart';
 import 'design.dart';
 
 enum _BackupAction { export, restore, confirmRestore }
 
+const _maxBackupBytes = 32 * 1024 * 1024;
+
 class BackupPanel extends StatefulWidget {
-  const BackupPanel({super.key});
+  const BackupPanel({super.key, this.onRestored, this.onRetry});
+
+  final VoidCallback? onRestored;
+  final VoidCallback? onRetry;
 
   @override
   State<BackupPanel> createState() => _BackupPanelState();
@@ -43,9 +52,20 @@ class _BackupPanelState extends State<BackupPanel> {
     try {
       final file = await FilePicker.pickFile(
         dialogTitle: 'Choose a Tally backup',
+        type: FileType.custom,
+        allowedExtensions: const ['json'],
+        webOptions: backupPickerWebOptions,
       );
       if (file == null || !mounted) return;
-      final backup = LedgerSnapshot.fromBackup(await file.readAsBytes());
+      const tooLarge = FormatException('Choose a Tally backup under 32 MB.');
+      if ((await file.length() ?? 0) > _maxBackupBytes) throw tooLarge;
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in file.readAsByteStream()) {
+        if (!mounted) return;
+        if (chunk.length > _maxBackupBytes - bytes.length) throw tooLarge;
+        bytes.add(chunk);
+      }
+      final backup = LedgerSnapshot.fromBackup(bytes.takeBytes());
       if (!mounted) return;
 
       String count(int number, String name) =>
@@ -65,7 +85,10 @@ class _BackupPanelState extends State<BackupPanel> {
       if (!confirmed || !mounted) return;
       setState(() => _busy = _BackupAction.restore);
       await ledger.restoreBackup(backup);
-      if (mounted) feedback(context, 'Backup restored');
+      if (mounted) {
+        feedback(context, 'Backup restored');
+        widget.onRestored?.call();
+      }
     } on FormatException catch (error) {
       if (mounted) feedback(context, error.message);
     } on LedgerException catch (error) {
@@ -82,22 +105,25 @@ class _BackupPanelState extends State<BackupPanel> {
   @override
   Widget build(BuildContext context) {
     final ledger = LedgerScope.of(context);
+    final recovery = widget.onRestored != null;
     return Column(
       children: [
-        const SectionTitle('Backup & restore'),
+        if (!recovery) const SectionTitle('Backup & restore'),
         Surface(
           padding: EdgeInsets.zero,
           child: Column(
             children: [
-              _tile(
-                context,
-                action: _BackupAction.export,
-                icon: Icons.file_download_outlined,
-                title: 'Export backup',
-                subtitle: 'Save a JSON copy of your ledger',
-                onTap: () => _export(ledger),
-              ),
-              const Divider(height: 1, indent: 15, endIndent: 15),
+              if (!recovery) ...[
+                _tile(
+                  context,
+                  action: _BackupAction.export,
+                  icon: Icons.file_download_outlined,
+                  title: 'Export backup',
+                  subtitle: 'Save a JSON copy of your ledger',
+                  onTap: () => _export(ledger),
+                ),
+                const Divider(height: 1, indent: 15, endIndent: 15),
+              ],
               _tile(
                 context,
                 action: _BackupAction.restore,
@@ -109,6 +135,11 @@ class _BackupPanelState extends State<BackupPanel> {
             ],
           ),
         ),
+        if (widget.onRetry != null)
+          TextButton(
+            onPressed: _busy == null ? widget.onRetry : null,
+            child: const Text('Try again'),
+          ),
       ],
     );
   }
