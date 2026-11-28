@@ -14,17 +14,17 @@ class AnalysisView extends StatefulWidget {
   State<AnalysisView> createState() => _AnalysisViewState();
 }
 
-const _monthAnimationDuration = Duration(milliseconds: 240);
+const _periodAnimationDuration = Duration(milliseconds: 240);
 
 class _AnalysisViewState extends State<AnalysisView>
     with SingleTickerProviderStateMixin {
-  DateTime? _selectedMonth;
+  DateTime? _selectedPeriodStart;
   late final _transition = AnimationController(
     vsync: this,
-    duration: _monthAnimationDuration,
+    duration: _periodAnimationDuration,
     value: 1,
   );
-  late final _monthOpacity = _transition.drive(
+  late final _periodOpacity = _transition.drive(
     Tween<double>(
       begin: .55,
       end: 1,
@@ -37,9 +37,8 @@ class _AnalysisViewState extends State<AnalysisView>
     super.dispose();
   }
 
-  void _changeMonth(DateTime previous, DateTime next) {
-    if (previous == next) return;
-    setState(() => _selectedMonth = next);
+  void _changePeriod(DateTime? next) {
+    setState(() => _selectedPeriodStart = next);
     if (MediaQuery.disableAnimationsOf(context)) {
       _transition.value = 1;
     } else {
@@ -47,25 +46,20 @@ class _AnalysisViewState extends State<AnalysisView>
     }
   }
 
-  Future<void> _pickMonth(DateTime month, DateTime current) async {
-    final selected = await showModalBottomSheet<DateTime>(
-      context: context,
-      useSafeArea: true,
-      isScrollControlled: true,
-      constraints: const BoxConstraints(maxWidth: 480),
-      builder: (context) => _MonthPicker(selected: month, latest: current),
-    );
-    if (mounted && selected != null) _changeMonth(month, selected);
-  }
-
   @override
   Widget build(BuildContext context) {
     final ledger = LedgerScope.of(context);
-    final now = ledger.now;
-    final current = DateTime(now.year, now.month);
-    final month = _selectedMonth ?? current;
-    final reference = periodReference(month, now);
-    final span = DateSpan.month(month);
+    final periods = ledger.reportingPeriods;
+    final selected = _selectedPeriodStart;
+    final index = selected == null
+        ? periods.length - 1
+        : periods
+              .indexWhere((period) => period.contains(selected))
+              .clamp(0, periods.length - 1);
+    final current = index == periods.length - 1;
+    final span = periods[index];
+    final reference = span.lastDay;
+    final history = periods.take(index + 1).toList();
     final breakdown = ledger.breakdown(span);
     final amount = ledger.spending(span);
     final overall = ledger.preferredBudget(null);
@@ -75,10 +69,10 @@ class _AnalysisViewState extends State<AnalysisView>
     void add() => openPage<void>(context, const BudgetForm(), form: true);
     void categoryDetails(Category category) => openPage<void>(
       context,
-      CategoryAnalysis(category: category, month: month),
+      CategoryAnalysis(category: category, periodStart: span.start),
     );
-    final monthContent = <Widget>[
-      _MonthlySpending(
+    final periodContent = <Widget>[
+      _PeriodSpending(
         amount: amount,
         budget: overall,
         used: overall == null ? 0 : ledger.budgetUsage(overall, reference),
@@ -148,7 +142,7 @@ class _AnalysisViewState extends State<AnalysisView>
                 context,
                 CategoryAnalysis(
                   category: budget.category!,
-                  month: month,
+                  periodStart: span.start,
                   budgetId: budget.id,
                 ),
               ),
@@ -156,10 +150,15 @@ class _AnalysisViewState extends State<AnalysisView>
           ),
       const SizedBox(height: 18),
       const SectionTitle('Spending trends'),
-      _Trends(month: month),
+      _Trends(periods: history),
       const SizedBox(height: 21),
       const SectionTitle('Insights'),
-      _Insights(month: month, breakdown: breakdown, reference: reference),
+      _Insights(
+        previous: index > 0 ? periods[index - 1] : null,
+        current: current,
+        breakdown: breakdown,
+        reference: reference,
+      ),
     ];
     return Column(
       children: [
@@ -175,29 +174,26 @@ class _AnalysisViewState extends State<AnalysisView>
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 13),
                 sliver: SliverToBoxAdapter(
-                  child: _MonthControl(
-                    month: month,
-                    onSelect: () => _pickMonth(month, current),
-                    previous: month.year == 1 && month.month == 1
-                        ? null
-                        : () => _changeMonth(
-                            month,
-                            DateTime(month.year, month.month - 1),
-                          ),
-                    next: month.isBefore(current)
-                        ? () => _changeMonth(
-                            month,
-                            DateTime(month.year, month.month + 1),
-                          )
+                  child: _PeriodControl(
+                    label: reportingDateRange(span, current: current),
+                    previous: index > 0
+                        ? () => _changePeriod(periods[index - 1].start)
                         : null,
+                    next: current
+                        ? null
+                        : () => _changePeriod(
+                            index + 1 == periods.length - 1
+                                ? null
+                                : periods[index + 1].start,
+                          ),
                   ),
                 ),
               ),
               SliverPadding(
                 padding: const EdgeInsets.symmetric(horizontal: 20),
                 sliver: SliverFadeTransition(
-                  opacity: _monthOpacity,
-                  sliver: SliverList.list(children: monthContent),
+                  opacity: _periodOpacity,
+                  sliver: SliverList.list(children: periodContent),
                 ),
               ),
               const SliverPadding(
@@ -212,209 +208,52 @@ class _AnalysisViewState extends State<AnalysisView>
   }
 }
 
-class _MonthControl extends StatelessWidget {
-  const _MonthControl({
-    required this.month,
-    required this.onSelect,
+class _PeriodControl extends StatelessWidget {
+  const _PeriodControl({
+    required this.label,
     required this.previous,
     required this.next,
   });
-  final DateTime month;
-  final VoidCallback onSelect;
+  final String label;
   final VoidCallback? previous;
   final VoidCallback? next;
 
   @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Surface(
-      radius: 40,
-      padding: const EdgeInsets.symmetric(horizontal: 3),
-      child: Row(
-        children: [
-          IconButton(
-            tooltip: 'Previous month',
-            onPressed: previous,
-            icon: const Icon(Icons.chevron_left_rounded),
-          ),
-          Expanded(
-            child: Tooltip(
-              message: 'Select month',
-              child: TextButton(
-                onPressed: onSelect,
-                style: TextButton.styleFrom(
-                  minimumSize: const Size(0, 48),
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.calendar_today_outlined,
-                      color: colors.primary,
-                      size: 15,
-                    ),
-                    const SizedBox(width: 7),
-                    Flexible(
-                      child: AnimatedSwitcher(
-                        duration: MediaQuery.disableAnimationsOf(context)
-                            ? Duration.zero
-                            : _monthAnimationDuration,
-                        child: Text(
-                          monthLabel(month),
-                          key: ValueKey(month),
-                          textAlign: TextAlign.center,
-                          style: textStyle(
-                            14,
-                            weight: FontWeight.w700,
-                            color: colors.onSurface,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                    Icon(
-                      Icons.expand_more_rounded,
-                      color: colors.primary,
-                      size: 18,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          IconButton(
-            tooltip: 'Next month',
-            onPressed: next,
-            icon: const Icon(Icons.chevron_right_rounded),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _MonthPicker extends StatefulWidget {
-  const _MonthPicker({required this.selected, required this.latest});
-  final DateTime selected;
-  final DateTime latest;
-
-  @override
-  State<_MonthPicker> createState() => _MonthPickerState();
-}
-
-class _MonthPickerState extends State<_MonthPicker> {
-  late int _year = widget.selected.year;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return SafeArea(
-      top: false,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Select month',
-                    style: textStyle(20, weight: FontWeight.w900),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Close month selector',
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close_rounded),
-                ),
-              ],
-            ),
-            Surface(
-              color: colors.surface,
-              radius: 24,
-              padding: const EdgeInsets.symmetric(horizontal: 3),
-              child: Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Previous year',
-                    onPressed: _year > 1 ? () => setState(() => _year--) : null,
-                    icon: const Icon(Icons.chevron_left_rounded),
-                  ),
-                  Expanded(
-                    child: Text(
-                      '$_year',
-                      textAlign: TextAlign.center,
-                      style: textStyle(
-                        17,
-                        weight: FontWeight.w900,
-                        tabular: true,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Next year',
-                    onPressed: _year < widget.latest.year
-                        ? () => setState(() => _year++)
-                        : null,
-                    icon: const Icon(Icons.chevron_right_rounded),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            LayoutBuilder(
-              builder: (context, constraints) => Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (var month = 1; month <= 12; month++)
-                    SizedBox(
-                      width: (constraints.maxWidth - 16) / 3,
-                      child: _monthButton(DateTime(_year, month), colors),
-                    ),
-                ],
-              ),
-            ),
-          ],
+  Widget build(BuildContext context) => Surface(
+    radius: 40,
+    padding: const EdgeInsets.symmetric(horizontal: 3),
+    child: Row(
+      children: [
+        IconButton(
+          tooltip: 'Previous period',
+          onPressed: previous,
+          icon: const Icon(Icons.chevron_left_rounded),
         ),
-      ),
-    );
-  }
-
-  Widget _monthButton(DateTime date, ColorScheme colors) {
-    final selected = date == widget.selected;
-    return Semantics(
-      selected: selected,
-      child: TextButton(
-        style: TextButton.styleFrom(
-          backgroundColor: selected
-              ? colors.primaryContainer
-              : colors.surfaceContainerHigh,
-          foregroundColor: selected
-              ? colors.onPrimaryContainer
-              : colors.onSurface,
-          disabledBackgroundColor: colors.surface,
-          disabledForegroundColor: colors.onSurfaceVariant.withValues(
-            alpha: .48,
+        Expanded(
+          child: AnimatedSwitcher(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : _periodAnimationDuration,
+            child: Text(
+              label,
+              key: ValueKey(label),
+              textAlign: TextAlign.center,
+              style: textStyle(14, weight: FontWeight.w700),
+            ),
           ),
-          minimumSize: const Size(0, 48),
-          padding: const EdgeInsets.symmetric(horizontal: 6),
         ),
-        onPressed: date.isAfter(widget.latest)
-            ? null
-            : () => Navigator.pop(context, date),
-        child: Text(shortMonth(date), semanticsLabel: monthLabel(date)),
-      ),
-    );
-  }
+        IconButton(
+          tooltip: 'Next period',
+          onPressed: next,
+          icon: const Icon(Icons.chevron_right_rounded),
+        ),
+      ],
+    ),
+  );
 }
 
-class _MonthlySpending extends StatelessWidget {
-  const _MonthlySpending({
+class _PeriodSpending extends StatelessWidget {
+  const _PeriodSpending({
     required this.amount,
     required this.budget,
     required this.used,
@@ -438,7 +277,7 @@ class _MonthlySpending extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SummaryHeading(
-            'Monthly spending',
+            'Spending this period',
             Icons.track_changes_rounded,
             colors.onTertiaryContainer,
           ),
@@ -550,8 +389,8 @@ class _BreakdownCard extends StatelessWidget {
 }
 
 class _Trends extends StatefulWidget {
-  const _Trends({required this.month});
-  final DateTime month;
+  const _Trends({required this.periods});
+  final List<DateSpan> periods;
 
   @override
   State<_Trends> createState() => _TrendsState();
@@ -565,10 +404,8 @@ class _TrendsState extends State<_Trends> {
   @override
   Widget build(BuildContext context) {
     final ledger = LedgerScope.of(context);
-    final dates = List.generate(
-      _count,
-      (index) =>
-          DateTime(widget.month.year, widget.month.month - _count + index + 1),
+    final periods = widget.periods.skip(
+      (widget.periods.length - _count).clamp(0, widget.periods.length),
     );
     final account = ledger.account(_account);
     return Surface(
@@ -581,7 +418,7 @@ class _TrendsState extends State<_Trends> {
             children: [
               for (final count in [3, 6, 12])
                 SmallChip(
-                  '${count}M',
+                  '$count periods',
                   selected: _count == count,
                   onTap: () => setState(() => _count = count),
                 ),
@@ -644,11 +481,11 @@ class _TrendsState extends State<_Trends> {
           ),
           const SizedBox(height: 16),
           SpendingBars(
-            labels: dates.map(shortMonth).toList(),
-            values: dates
+            labels: periods.map((period) => shortDate(period.start)).toList(),
+            values: periods
                 .map(
-                  (date) => ledger.spending(
-                    DateSpan.month(date),
+                  (period) => ledger.spending(
+                    period,
                     category: _category,
                     accountId: account?.id,
                   ),
@@ -663,11 +500,13 @@ class _TrendsState extends State<_Trends> {
 
 class _Insights extends StatelessWidget {
   const _Insights({
-    required this.month,
+    required this.previous,
+    required this.current,
     required this.breakdown,
     required this.reference,
   });
-  final DateTime month;
+  final DateSpan? previous;
+  final bool current;
   final Map<Category, int> breakdown;
   final DateTime reference;
 
@@ -676,11 +515,12 @@ class _Insights extends StatelessWidget {
     final ledger = LedgerScope.of(context);
     final List<({String text, IconData icon, Color color})> insights = [];
     if (!ledger.hidden) {
-      final previous = ledger.breakdown(
-        DateSpan.month(DateTime(month.year, month.month - 1)),
-      );
+      final previousSpan = previous;
+      final previousBreakdown = current || previousSpan == null
+          ? const <Category, int>{}
+          : ledger.breakdown(previousSpan);
       final groceries = breakdown[Category.groceries] ?? 0;
-      final previousGroceries = previous[Category.groceries] ?? 0;
+      final previousGroceries = previousBreakdown[Category.groceries] ?? 0;
       if (previousGroceries > 0 && groceries != previousGroceries) {
         final percent = percentage(
           (groceries - previousGroceries).abs() / previousGroceries,
@@ -688,7 +528,7 @@ class _Insights extends StatelessWidget {
         final down = groceries < previousGroceries;
         insights.add((
           text:
-              'Groceries are $percent ${down ? 'lower' : 'higher'} than last month.',
+              'Groceries are $percent ${down ? 'lower' : 'higher'} than last period.',
           icon: down ? Icons.trending_down_rounded : Icons.trending_up_rounded,
           color: down ? Palette.income : Palette.amber,
         ));
@@ -720,11 +560,11 @@ class _Insights extends StatelessWidget {
       }
       final moreSubscriptions =
           (breakdown[Category.subscriptions] ?? 0) -
-          (previous[Category.subscriptions] ?? 0);
-      if (previous.isNotEmpty && moreSubscriptions > 0) {
+          (previousBreakdown[Category.subscriptions] ?? 0);
+      if (previousBreakdown.isNotEmpty && moreSubscriptions > 0) {
         insights.add((
           text:
-              'You spent ${money(moreSubscriptions)} more on subscriptions than last month.',
+              'You spent ${money(moreSubscriptions)} more on subscriptions than last period.',
           icon: Icons.subscriptions_outlined,
           color: Palette.purple,
         ));
@@ -774,54 +614,27 @@ class _Insights extends StatelessWidget {
   }
 }
 
-class CategoryAnalysis extends StatefulWidget {
+class CategoryAnalysis extends StatelessWidget {
   const CategoryAnalysis({
     super.key,
     required this.category,
-    required this.month,
+    required this.periodStart,
     this.budgetId,
   });
   final Category category;
-  final DateTime month;
+  final DateTime periodStart;
   final String? budgetId;
-
-  @override
-  State<CategoryAnalysis> createState() => _CategoryAnalysisState();
-}
-
-class _CategoryAnalysisState extends State<CategoryAnalysis> {
-  BudgetPeriod _range = BudgetPeriod.monthly;
-
-  List<DateSpan> _history(DateTime reference) => switch (_range) {
-    BudgetPeriod.weekly => List.generate(
-      6,
-      (index) => _range.span(
-        DateTime(
-          reference.year,
-          reference.month,
-          reference.day - (5 - index) * 7,
-        ),
-      ),
-    ),
-    BudgetPeriod.monthly => List.generate(
-      6,
-      (index) =>
-          _range.span(DateTime(reference.year, reference.month - 5 + index)),
-    ),
-    BudgetPeriod.yearly => List.generate(
-      5,
-      (index) => _range.span(DateTime(reference.year - 4 + index)),
-    ),
-  };
 
   @override
   Widget build(BuildContext context) {
     final ledger = LedgerScope.of(context);
-    final category = widget.category;
-    final month = widget.month;
-    final reference = periodReference(month, ledger.now);
+    final periods = ledger.reportingPeriods;
+    final index = periods
+        .indexWhere((period) => period.contains(periodStart))
+        .clamp(0, periods.length - 1);
+    final span = periods[index];
+    final reference = span.lastDay;
     final visual = categoryVisual(category);
-    final span = DateSpan.month(month);
     final entries = ledger.entries
         .where(
           (entry) =>
@@ -833,14 +646,12 @@ class _CategoryAnalysisState extends State<CategoryAnalysis> {
       0,
       (sum, entry) => sum + entry.allocations[category]!,
     );
-    final selectedBudget = widget.budgetId == null
-        ? null
-        : ledger.budget(widget.budgetId!);
+    final selectedBudget = budgetId == null ? null : ledger.budget(budgetId!);
     final budget = selectedBudget?.category == category
         ? selectedBudget
         : ledger.preferredBudget(category);
     final used = budget == null ? 0 : ledger.budgetUsage(budget, reference);
-    final history = _history(reference);
+    final history = periods.skip((index - 5).clamp(0, index)).take(6);
     final merchants = <String, _MerchantTotal>{};
     final purchased = <String, _ProductTotal>{};
     for (final entry in entries) {
@@ -905,7 +716,10 @@ class _CategoryAnalysisState extends State<CategoryAnalysis> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            monthLabel(month),
+                            reportingDateRange(
+                              span,
+                              current: index == periods.length - 1,
+                            ),
                             style: textStyle(12, color: Palette.secondary),
                           ),
                         ],
@@ -955,39 +769,12 @@ class _CategoryAnalysisState extends State<CategoryAnalysis> {
           const SizedBox(height: 21),
           const SectionTitle('Spending trend'),
           Surface(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: 5,
-                  children: [
-                    for (final period in BudgetPeriod.values)
-                      SmallChip(
-                        period.label,
-                        selected: period == _range,
-                        onTap: () => setState(() => _range = period),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 11),
-                SpendingBars(
-                  labels: history
-                      .map(
-                        (period) => switch (_range) {
-                          BudgetPeriod.weekly => shortDate(period.start),
-                          BudgetPeriod.monthly => shortMonth(period.start),
-                          BudgetPeriod.yearly => period.start.year.toString(),
-                        },
-                      )
-                      .toList(),
-                  values: history
-                      .map(
-                        (period) => ledger.spending(period, category: category),
-                      )
-                      .toList(),
-                  color: visual.color,
-                ),
-              ],
+            child: SpendingBars(
+              labels: history.map((period) => shortDate(period.start)).toList(),
+              values: history
+                  .map((period) => ledger.spending(period, category: category))
+                  .toList(),
+              color: visual.color,
             ),
           ),
           const SizedBox(height: 21),
@@ -995,7 +782,7 @@ class _CategoryAnalysisState extends State<CategoryAnalysis> {
           if (merchantRows.isEmpty)
             const EmptyPanel(
               icon: Icons.storefront_outlined,
-              title: 'No purchases this month',
+              title: 'No purchases this period',
               message: 'Merchants will appear here when spending is recorded in this category.',
             )
           else

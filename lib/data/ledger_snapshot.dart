@@ -124,6 +124,7 @@ class LedgerSnapshot {
   }
 
   static bool _isValidEntry(Entry entry, Set<String> accountIds) {
+    if (entry.startsPayPeriod && entry.type != EntryType.income) return false;
     if (entry.type == EntryType.adjustment) {
       return entry.amount != 0 &&
           entry.notes.trim().isNotEmpty &&
@@ -136,7 +137,7 @@ class LedgerSnapshot {
     return switch (entry.type) {
       EntryType.expense =>
         entry.destinationId == null &&
-            entry.category?.isExpense == true &&
+            entry.category?.isExpense != false &&
             _hasValidItems(entry),
       EntryType.income =>
         entry.destinationId == null &&
@@ -159,12 +160,12 @@ class LedgerSnapshot {
           item.unitPrice > maximumAmount ||
           item.quantity < 1 ||
           item.quantity > 9999 ||
-          item.category?.isExpense == false) {
+          (item.category ?? entry.category)?.isExpense != true) {
         return false;
       }
       remaining -= item.total;
       if (remaining < 0) return false;
     }
-    return true;
+    return entry.category != null || remaining == 0;
   }
 }

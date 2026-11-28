@@ -4,7 +4,6 @@ import '../data/ledger.dart';
 import '../data/models.dart';
 import 'account_form.dart';
 import 'design.dart';
-import 'transactions.dart' show DetailLine;
 
 class EntryForm extends StatefulWidget {
   const EntryForm({
@@ -35,13 +34,10 @@ class _EntryFormState extends State<EntryForm> {
   late final TextEditingController _notes = TextEditingController(
     text: widget.existing?.notes,
   );
-  late final List<_ItemDraft> _items = [
-    for (final item in widget.existing?.items ?? const <PurchaseItem>[])
-      _ItemDraft(item),
-  ];
+  late final List<_ItemDraft> _items = _initialItems();
   final _amountFocus = FocusNode();
-  late bool _itemised = _items.isNotEmpty;
   late bool _includeInCashFlow = widget.existing?.includeInCashFlow ?? true;
+  late bool _startsPayPeriod = widget.existing?.startsPayPeriod ?? false;
   late Category? _category = widget.existing?.category;
   String? _account;
   String? _destination;
@@ -51,6 +47,25 @@ class _EntryFormState extends State<EntryForm> {
   bool _saving = false;
   bool _submitted = false;
   String? _saveError;
+
+  List<_ItemDraft> _initialItems() {
+    final entry = widget.existing;
+    if (entry == null || entry.type != EntryType.expense) return [_ItemDraft()];
+
+    final remainder = entry.amount - entry.itemSubtotal;
+    return [
+      for (final item in entry.items) _ItemDraft(item, entry.category),
+      if (remainder > 0)
+        _ItemDraft(
+          PurchaseItem(
+            entry.items.isEmpty ? entry.name : 'Unitemised purchase',
+            remainder,
+            1,
+            entry.category,
+          ),
+        ),
+    ];
+  }
 
   @override
   void didChangeDependencies() {
@@ -79,10 +94,10 @@ class _EntryFormState extends State<EntryForm> {
   }
 
   bool get _isAdjustment => _type == EntryType.adjustment;
-  int? get _value => parseMoney(_amount.text, signed: _isAdjustment);
-  int get _subtotal => _itemised && _type == EntryType.expense
-      ? _items.fold(0, (total, item) => total + item.lineTotal)
-      : 0;
+  bool get _isExpense => _type == EntryType.expense;
+  int? get _value => _isExpense
+      ? _items.fold<int>(0, (total, item) => total + item.lineTotal)
+      : parseMoney(_amount.text, signed: _isAdjustment);
 
   List<Account> _usableAccounts(Ledger ledger) => ledger.accounts
       .where(
@@ -204,12 +219,13 @@ class _EntryFormState extends State<EntryForm> {
     if (!valid ||
         value == null ||
         (_isAdjustment ? value == 0 : value <= 0) ||
+        value > maximumAmount ||
         _account == null ||
         ledger.account(_account) == null ||
         (_type == EntryType.transfer &&
             (_destination == null || _destination == _account)) ||
-        (_type != EntryType.transfer && !_isAdjustment && _category == null) ||
-        _subtotal > value && !_isAdjustment) {
+        (_type == EntryType.income && _category == null) ||
+        (_isExpense && _items.any((item) => item.category == null))) {
       setState(
         () => _saveError = 'Check the highlighted fields before saving.',
       );
@@ -228,16 +244,12 @@ class _EntryFormState extends State<EntryForm> {
       amount: value,
       accountId: _account!,
       destinationId: _type == EntryType.transfer ? _destination : null,
-      category: _category,
+      category: _type == EntryType.income ? _category : null,
       date: existing == null && !_dateChanged ? ledger.now : _date!,
       notes: _notes.text.trim(),
       includeInCashFlow: _type != EntryType.income || _includeInCashFlow,
-      items: _itemised && _type == EntryType.expense
-          ? [
-              for (final item in _items)
-                if (item.validValue != null) item.validValue!,
-            ]
-          : const [],
+      startsPayPeriod: _type == EntryType.income && _startsPayPeriod,
+      items: _isExpense ? [for (final item in _items) item.toItem()] : const [],
     );
     setState(() => _saving = true);
     try {
@@ -298,14 +310,17 @@ class _EntryFormState extends State<EntryForm> {
     final account = ledger.account(_account);
     final destination = ledger.account(_destination);
     final value = _value ?? 0;
-    final amountError = !_submitted
-        ? null
-        : _isAdjustment && value == 0
-        ? 'Enter a non-zero amount'
-        : !_isAdjustment && value <= 0
-        ? 'Enter an amount above zero'
-        : null;
-    final itemOverflow = _subtotal > value && !_isAdjustment;
+    final amountError = switch (_type) {
+      EntryType.expense when value > maximumAmount =>
+        'Total must be ${money(maximumAmount)} or less',
+      EntryType.expense when _submitted && _items.isEmpty =>
+        'Add at least one item',
+      EntryType.adjustment when _submitted && value == 0 =>
+        'Enter a non-zero amount',
+      EntryType.income || EntryType.transfer when _submitted && value <= 0 =>
+        'Enter an amount above zero',
+      _ => null,
+    };
     final available = _usableAccounts(ledger);
     final canChooseSource = available.isNotEmpty;
     final canChooseDestination = available.any((item) => item.id != _account);
@@ -336,7 +351,11 @@ class _EntryFormState extends State<EntryForm> {
               child: Column(
                 children: [
                   Text(
-                    _isAdjustment ? 'Adjustment amount' : 'Amount',
+                    switch (_type) {
+                      EntryType.expense => 'Total spent',
+                      EntryType.adjustment => 'Adjustment amount',
+                      _ => 'Amount',
+                    },
                     style: textStyle(
                       12,
                       color: Palette.secondary,
@@ -344,74 +363,85 @@ class _EntryFormState extends State<EntryForm> {
                     ),
                   ),
                   const SizedBox(height: 3),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        _isAdjustment
-                            ? '£'
-                            : switch (_type) {
-                                EntryType.expense => '−£',
-                                EntryType.income => '+£',
-                                _ => '£',
-                              },
-                        style: textStyle(
-                          35,
-                          color: color,
-                          weight: FontWeight.w900,
-                          spacing: -1,
-                        ),
-                      ),
-                      const SizedBox(width: 3),
-                      Flexible(
-                        child: SizedBox(
-                          width: amountWidth,
-                          child: TextFormField(
-                            controller: _amount,
-                            focusNode: _amountFocus,
-                            enabled: !_saving,
-                            keyboardType: TextInputType.numberWithOptions(
-                              decimal: true,
-                              signed: _isAdjustment,
-                            ),
-                            textInputAction: TextInputAction.next,
-                            obscureText: ledger.hidden,
-                            style: amountStyle,
-                            decoration: InputDecoration(
-                              isDense: true,
-                              contentPadding: const EdgeInsets.symmetric(
-                                vertical: 4,
-                              ),
-                              hintText: '0.00',
-                              hintStyle: textStyle(
-                                35,
-                                color: color.withValues(alpha: .63),
-                                weight: FontWeight.w900,
-                                spacing: -1,
-                                tabular: true,
-                              ),
-                              filled: false,
-                              border: InputBorder.none,
-                              enabledBorder: InputBorder.none,
-                              focusedBorder: UnderlineInputBorder(
-                                borderSide: BorderSide(color: colors.primary),
-                              ),
-                              focusedErrorBorder: const UnderlineInputBorder(
-                                borderSide: BorderSide(color: Palette.expense),
-                              ),
-                              errorBorder: const UnderlineInputBorder(
-                                borderSide: BorderSide(color: Palette.expense),
-                              ),
-                            ),
-                            onChanged: (_) => setState(() {}),
+                  if (_isExpense)
+                    MoneyText(
+                      -value,
+                      size: 35,
+                      color: color,
+                      weight: FontWeight.w900,
+                      align: TextAlign.center,
+                      fit: true,
+                    )
+                  else
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          _type == EntryType.income ? '+£' : '£',
+                          style: textStyle(
+                            35,
+                            color: color,
+                            weight: FontWeight.w900,
+                            spacing: -1,
                           ),
                         ),
-                      ),
-                    ],
-                  ),
+                        const SizedBox(width: 3),
+                        Flexible(
+                          child: SizedBox(
+                            width: amountWidth,
+                            child: TextFormField(
+                              controller: _amount,
+                              focusNode: _amountFocus,
+                              enabled: !_saving,
+                              keyboardType: TextInputType.numberWithOptions(
+                                decimal: true,
+                                signed: _isAdjustment,
+                              ),
+                              textInputAction: TextInputAction.next,
+                              obscureText: ledger.hidden,
+                              style: amountStyle,
+                              decoration: InputDecoration(
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  vertical: 4,
+                                ),
+                                hintText: '0.00',
+                                hintStyle: textStyle(
+                                  35,
+                                  color: color.withValues(alpha: .63),
+                                  weight: FontWeight.w900,
+                                  spacing: -1,
+                                  tabular: true,
+                                ),
+                                filled: false,
+                                border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: UnderlineInputBorder(
+                                  borderSide: BorderSide(color: colors.primary),
+                                ),
+                                focusedErrorBorder: const UnderlineInputBorder(
+                                  borderSide: BorderSide(
+                                    color: Palette.expense,
+                                  ),
+                                ),
+                                errorBorder: const UnderlineInputBorder(
+                                  borderSide: BorderSide(
+                                    color: Palette.expense,
+                                  ),
+                                ),
+                              ),
+                              onChanged: (_) => setState(() {}),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   const SizedBox(height: 3),
                   Text(
-                    amountError ?? 'British pounds (GBP)',
+                    amountError ??
+                        (_isExpense
+                            ? 'Calculated from your items'
+                            : 'British pounds (GBP)'),
                     style: textStyle(
                       11,
                       color: amountError == null
@@ -451,6 +481,37 @@ class _EntryFormState extends State<EntryForm> {
                     (input ?? '').trim().isEmpty ? 'Enter a description' : null,
               ),
               _fieldGap(),
+            ],
+            if (_isExpense) ...[
+              const SectionTitle('Itemised Expenses'),
+              for (final (index, item) in _items.indexed)
+                Padding(
+                  key: ObjectKey(item),
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: _ItemEditor(
+                    item: item,
+                    index: index + 1,
+                    enabled: !_saving,
+                    showErrors: _submitted,
+                    onChange: () => setState(() {}),
+                    onRemove: () {
+                      setState(() => _items.remove(item));
+                      WidgetsBinding.instance.addPostFrameCallback(
+                        (_) => item.dispose(),
+                      );
+                    },
+                  ),
+                ),
+              OutlinedButton.icon(
+                onPressed: _saving
+                    ? null
+                    : () => setState(() => _items.add(_ItemDraft())),
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: Text(_items.isEmpty ? 'Add Item' : 'Add another item'),
+              ),
+              _fieldGap(),
+            ],
+            if (_type == EntryType.income) ...[
               SelectField(
                 label: 'Category',
                 value: _category?.label ?? 'Choose category',
@@ -536,7 +597,7 @@ class _EntryFormState extends State<EntryForm> {
                   ),
                   subtitle: Text(
                     _includeInCashFlow
-                        ? 'Counts toward the monthly cash-flow summary.'
+                        ? 'Counts toward the cash-flow summary.'
                         : 'Still added to the receiving account.',
                     style: textStyle(12, color: Palette.secondary),
                   ),
@@ -544,6 +605,24 @@ class _EntryFormState extends State<EntryForm> {
                   onChanged: _saving
                       ? null
                       : (value) => setState(() => _includeInCashFlow = value),
+                ),
+              ),
+              _fieldGap(),
+              Surface(
+                padding: EdgeInsets.zero,
+                child: SwitchListTile(
+                  title: Text(
+                    'Start new pay period',
+                    style: textStyle(14, weight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    'Use the date of this income as a payday.',
+                    style: textStyle(12, color: Palette.secondary),
+                  ),
+                  value: _startsPayPeriod,
+                  onChanged: _saving
+                      ? null
+                      : (value) => setState(() => _startsPayPeriod = value),
                 ),
               ),
             ],
@@ -593,138 +672,6 @@ class _EntryFormState extends State<EntryForm> {
                   ? 'Enter a reason'
                   : null,
             ),
-            if (_type == EntryType.expense) ...[
-              const SizedBox(height: 16),
-              Surface(
-                padding: const EdgeInsets.fromLTRB(13, 5, 13, 5),
-                child: Row(
-                  children: [
-                    Glyph(
-                      Icons.list_alt_outlined,
-                      colors.primary,
-                      size: 35,
-                      iconSize: 18,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Itemised Expenses',
-                            style: textStyle(14, weight: FontWeight.w700),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            'Break down your purchase',
-                            style: textStyle(11, color: Palette.secondary),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Semantics(
-                      label: 'Itemised Expenses',
-                      child: Switch(
-                        value: _itemised,
-                        onChanged: _saving
-                            ? null
-                            : (value) => setState(() => _itemised = value),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              AnimatedSize(
-                duration: const Duration(milliseconds: 220),
-                alignment: Alignment.topCenter,
-                child: !_itemised
-                    ? const SizedBox(width: double.infinity)
-                    : Padding(
-                        padding: const EdgeInsets.only(top: 9),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (_items.isEmpty)
-                              EmptyPanel(
-                                icon: Icons.list_alt_outlined,
-                                title: 'No items added',
-                                message: 'Add individual items to see exactly where your money goes.',
-                                action: 'Add Item',
-                                onAction: _saving
-                                    ? null
-                                    : () => setState(
-                                        () => _items.add(_ItemDraft()),
-                                      ),
-                              ),
-                            for (final item in _items)
-                              Padding(
-                                key: ObjectKey(item),
-                                padding: const EdgeInsets.only(bottom: 8),
-                                child: _ItemEditor(
-                                  item: item,
-                                  index: _items.indexOf(item) + 1,
-                                  enabled: !_saving,
-                                  parent: _category,
-                                  onChange: () => setState(() {}),
-                                  onRemove: () {
-                                    setState(() => _items.remove(item));
-                                    WidgetsBinding.instance
-                                        .addPostFrameCallback(
-                                          (_) => item.dispose(),
-                                        );
-                                  },
-                                ),
-                              ),
-                            if (_items.isNotEmpty) ...[
-                              OutlinedButton.icon(
-                                onPressed: _saving
-                                    ? null
-                                    : () => setState(
-                                        () => _items.add(_ItemDraft()),
-                                      ),
-                                icon: const Icon(Icons.add_rounded, size: 18),
-                                label: const Text('Add another item'),
-                              ),
-                              const SizedBox(height: 8),
-                              Surface(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 13,
-                                  vertical: 8,
-                                ),
-                                border: itemOverflow
-                                    ? Palette.expense
-                                    : colors.outlineVariant,
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    DetailLine(
-                                      'Items subtotal',
-                                      masked(context, _subtotal),
-                                    ),
-                                    DetailLine(
-                                      'Unitemised amount',
-                                      masked(context, value - _subtotal),
-                                      color: itemOverflow
-                                          ? Palette.expense
-                                          : Palette.text,
-                                    ),
-                                    if (itemOverflow)
-                                      Text(
-                                        'Item subtotal cannot exceed the transaction amount.',
-                                        style: textStyle(
-                                          11,
-                                          color: Palette.expense,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-              ),
-            ],
             const SizedBox(height: 16),
             Surface(
               color: colors.primaryContainer,
@@ -782,7 +729,9 @@ class _EntryFormState extends State<EntryForm> {
     if (account == null ||
         (value == 0 && _isAdjustment) ||
         (value <= 0 && !_isAdjustment)) {
-      return 'Enter an amount and choose an account to see the effect.';
+      return _isExpense
+          ? 'Add an item and choose an account to see the effect.'
+          : 'Enter an amount and choose an account to see the effect.';
     }
     final amount = masked(context, value.abs());
     return switch (_type) {
@@ -894,13 +843,13 @@ class _AccountFieldIcon extends StatelessWidget {
 }
 
 class _ItemDraft {
-  _ItemDraft([PurchaseItem? item])
+  _ItemDraft([PurchaseItem? item, Category? fallbackCategory])
     : name = TextEditingController(text: item?.name),
       price = TextEditingController(
         text: item == null ? '' : moneyInput(item.unitPrice),
       ),
       count = TextEditingController(text: (item?.quantity ?? 1).toString()),
-      category = item?.category;
+      category = item?.category ?? fallbackCategory;
 
   final TextEditingController name;
   final TextEditingController price;
@@ -912,10 +861,8 @@ class _ItemDraft {
   bool get validPrice => (unitPrice ?? 0) > 0;
   bool get validQuantity => (quantity ?? 0) > 0 && quantity! <= 9999;
   int get lineTotal => validPrice && validQuantity ? unitPrice! * quantity! : 0;
-  PurchaseItem? get validValue =>
-      name.text.trim().isEmpty || !validPrice || !validQuantity
-      ? null
-      : PurchaseItem(name.text.trim(), unitPrice!, quantity!, category);
+  PurchaseItem toItem() =>
+      PurchaseItem(name.text.trim(), unitPrice!, quantity!, category!);
 
   void dispose() {
     name.dispose();
@@ -929,20 +876,21 @@ class _ItemEditor extends StatelessWidget {
     required this.item,
     required this.index,
     required this.enabled,
-    required this.parent,
+    required this.showErrors,
     required this.onChange,
     required this.onRemove,
   });
   final _ItemDraft item;
   final int index;
   final bool enabled;
-  final Category? parent;
+  final bool showErrors;
   final VoidCallback onChange;
   final VoidCallback onRemove;
 
   @override
   Widget build(BuildContext context) {
-    final category = item.category ?? parent;
+    final category = item.category;
+    final visual = category == null ? null : categoryVisual(category);
     return Surface(
       padding: const EdgeInsets.fromLTRB(12, 5, 12, 10),
       child: Column(
@@ -1026,17 +974,12 @@ class _ItemEditor extends StatelessWidget {
                     padding: const EdgeInsets.only(right: 6),
                   ),
                   icon: Icon(
-                    category == null
-                        ? Icons.category_outlined
-                        : categoryVisual(category).icon,
+                    visual?.icon ?? Icons.category_outlined,
+                    color: visual?.color,
                     size: 16,
                   ),
                   label: Text(
-                    item.category != null
-                        ? item.category!.label
-                        : category == null
-                        ? 'Inherit category'
-                        : 'Inherit ${category.label}',
+                    category?.label ?? 'Choose item category',
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -1044,48 +987,45 @@ class _ItemEditor extends StatelessWidget {
                       ? null
                       : () async {
                           FocusScope.of(context).unfocus();
-                          final result = await choose(
+                          final result = await chooseCategory(
                             context,
-                            'Item category',
-                            [
-                              SheetOption(
-                                '',
-                                'Inherit transaction category',
-                                detail: parent?.label,
-                              ),
-                              for (final category in Category.forType(
-                                EntryType.expense,
-                              ))
-                                SheetOption(
-                                  category.name,
-                                  category.label,
-                                  icon: categoryVisual(category).icon,
-                                  color: categoryVisual(category).color,
-                                ),
-                            ],
-                            selected: item.category?.name ?? '',
+                            type: EntryType.expense,
+                            selected: category,
                           );
                           if (context.mounted && result != null) {
-                            item.category = result.isEmpty
-                                ? null
-                                : Category.values.byName(result);
+                            item.category = result;
                             onChange();
                           }
                         },
                 ),
               ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    'Line total',
-                    style: textStyle(10, color: Palette.secondary),
+              Flexible(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        'Line total',
+                        style: textStyle(10, color: Palette.secondary),
+                      ),
+                      MoneyText(
+                        item.lineTotal,
+                        size: 13,
+                        align: TextAlign.right,
+                        fit: true,
+                      ),
+                    ],
                   ),
-                  MoneyText(item.lineTotal, size: 13),
-                ],
+                ),
               ),
             ],
           ),
+          if (showErrors && category == null)
+            Text(
+              'Choose a category for this item',
+              style: textStyle(11, color: Palette.expense),
+            ),
         ],
       ),
     );

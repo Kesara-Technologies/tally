@@ -9,8 +9,9 @@ enum EntryType {
 }
 
 enum Category {
+  // Enum names are stored in ledger and backup files.
   groceries('Groceries'),
-  eatingOut('Eating Out'),
+  eatingOut('Dine Out'),
   shopping('Shopping'),
   transport('Transport'),
   bills('Bills'),
@@ -19,7 +20,13 @@ enum Category {
   health('Health'),
   education('Education'),
   household('Household'),
-  other('Other'),
+  supermarketFood('Supermarket Food'),
+  utility('Utility'),
+  car('Car'),
+  consumables('Consumables'),
+  longTermItems('Long Term Items'),
+  pocketMoney('Pocket Money'),
+  other('Sundry'),
   salary('Salary'),
   freelance('Freelance'),
   business('Business'),
@@ -54,7 +61,8 @@ enum AccountIcon { wallet, bank, savings, card, cash, investment }
 
 enum BudgetPeriod {
   weekly('Weekly', 'week'),
-  monthly('Monthly', 'month'),
+  // Keep the stored name so older ledger and backup files still load.
+  monthly('Pay period', 'pay period'),
   yearly('Yearly', 'year');
 
   const BudgetPeriod(this.label, this.unit);
@@ -80,6 +88,7 @@ class DateSpan {
 
   final DateTime start;
   final DateTime end;
+  DateTime get lastDay => DateTime(end.year, end.month, end.day - 1);
   bool contains(DateTime date) => !date.isBefore(start) && date.isBefore(end);
 }
 
@@ -182,6 +191,7 @@ class Entry {
     this.notes = '',
     this.items = const [],
     this.includeInCashFlow = true,
+    this.startsPayPeriod = false,
   });
 
   factory Entry.fromJson(Map<String, dynamic> data) => Entry(
@@ -197,6 +207,7 @@ class Entry {
     date: DateTime.parse(data['date'] as String),
     notes: data['notes'] as String,
     includeInCashFlow: data['includeInCashFlow'] as bool? ?? true,
+    startsPayPeriod: data['startsPayPeriod'] as bool? ?? false,
     items: (data['items'] as List)
         .cast<Map<String, dynamic>>()
         .map(PurchaseItem.fromJson)
@@ -214,6 +225,7 @@ class Entry {
   final String notes;
   final List<PurchaseItem> items;
   final bool includeInCashFlow;
+  final bool startsPayPeriod;
 
   bool involves(String account) =>
       accountId == account || destinationId == account;
@@ -230,11 +242,12 @@ class Entry {
   int get itemSubtotal => items.fold(0, (sum, item) => sum + item.total);
 
   Map<Category, int> get allocations {
+    if (type != EntryType.expense) return {};
     final parent = category;
-    if (type != EntryType.expense || parent == null) return {};
     final totals = <Category, int>{};
     for (final item in items) {
       final key = item.category ?? parent;
+      if (key == null) continue;
       totals.update(
         key,
         (total) => total + item.total,
@@ -242,7 +255,7 @@ class Entry {
       );
     }
     final remainder = amount - itemSubtotal;
-    if (remainder > 0) {
+    if (parent != null && remainder > 0) {
       totals.update(
         parent,
         (total) => total + remainder,
@@ -265,6 +278,7 @@ class Entry {
     'items': items.map((item) => item.toJson()).toList(),
     if (type == EntryType.income && !includeInCashFlow)
       'includeInCashFlow': false,
+    if (startsPayPeriod) 'startsPayPeriod': true,
   };
 }
 
@@ -323,16 +337,28 @@ String monthLabel(DateTime date) => '${months[date.month - 1]} ${date.year}';
 String shortMonth(DateTime date) => months[date.month - 1].substring(0, 3);
 String shortDate(DateTime date) => '${date.day} ${shortMonth(date)}';
 String fullDate(DateTime date) => '${date.day} ${monthLabel(date)}';
+DateTime localDay(DateTime date) {
+  final local = date.toLocal();
+  return DateTime(local.year, local.month, local.day);
+}
+
+String reportingDateRange(DateSpan span, {required bool current}) {
+  final start = span.start;
+  final last = span.lastDay;
+  final firstLabel = start.year == last.year
+      ? shortDate(start)
+      : '${shortDate(start)} ${start.year}';
+  final lastLabel = current ? 'Today' : '${shortDate(last)} ${last.year}';
+  return current && start == last
+      ? '$firstLabel ${start.year} · Today'
+      : '$firstLabel – $lastLabel';
+}
+
 String timeLabel(DateTime date) =>
     '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
 
 bool sameDay(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;
-
-DateTime periodReference(DateTime month, DateTime now) =>
-    month.year == now.year && month.month == now.month
-    ? now
-    : DateTime(month.year, month.month + 1, 0);
 
 const maximumAmount = 99999999999;
 

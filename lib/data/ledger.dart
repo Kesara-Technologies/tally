@@ -206,6 +206,9 @@ class Ledger extends ChangeNotifier {
 
   Future<void> putEntry(Entry value) => _serial(() {
     final previous = entry(value.id);
+    if (value.startsPayPeriod && value.type != EntryType.income) {
+      throw const LedgerException('Only income can start a new pay period.');
+    }
     if (value.type == EntryType.adjustment) {
       if (previous?.type != EntryType.adjustment ||
           value.amount == 0 ||
@@ -232,8 +235,8 @@ class Ledger extends ChangeNotifier {
         throw const LedgerException('Choose a different destination account.');
       }
       _validateAccount(value.destinationId, previous);
-    } else if (value.category == null ||
-        value.category!.isExpense != (value.type == EntryType.expense)) {
+    } else if (value.type == EntryType.income &&
+        value.category?.isExpense != false) {
       throw const LedgerException('Choose a category for this transaction.');
     }
     if (value.date.isAfter(now)) {
@@ -249,16 +252,24 @@ class Ledger extends ChangeNotifier {
           item.unitPrice > maximumAmount ||
           item.quantity < 1 ||
           item.quantity > 9999 ||
-          item.category?.isExpense == false,
+          item.category?.isExpense != true,
     )) {
       throw const LedgerException(
-        'Check every item’s name, price and quantity.',
+        'Check every item’s name, price, quantity and category.',
       );
     }
-    if (value.itemSubtotal > value.amount) {
-      throw const LedgerException(
-        'The item subtotal exceeds the expense amount.',
-      );
+    if (value.type == EntryType.expense) {
+      if (value.category != null) {
+        throw const LedgerException('Choose a category for each item.');
+      }
+      var remaining = value.amount;
+      for (final item in value.items) {
+        remaining -= item.total;
+        if (remaining < 0) break;
+      }
+      if (remaining != 0) {
+        throw const LedgerException('The expense total must match its items.');
+      }
     }
     return _save(
       entries: _replace(_entries, value, (item) => item.id == value.id),
@@ -331,18 +342,67 @@ class Ledger extends ChangeNotifier {
         (accountId == null || entry.involves(accountId)),
   );
 
-  ({int income, int expenses, int excludedIncome, List<int> trend})
-  monthlyCashFlow(DateTime date) {
-    final span = DateSpan(
-      DateTime(date.year, date.month),
-      DateTime(date.year, date.month, date.day + 1),
-    );
-    final daily = List<int>.filled(date.day, 0);
+  List<DateSpan> get reportingPeriods {
+    final current = now;
+    final today = localDay(current);
+    var firstDay = today;
+    final paydays = <DateTime>{};
+    for (final entry in _entries) {
+      if (entry.date.isAfter(current)) continue;
+      final day = localDay(entry.date);
+      if (day.isBefore(firstDay)) firstDay = day;
+      if (entry.type == EntryType.income && entry.startsPayPeriod) {
+        paydays.add(day);
+      }
+    }
+    final orderedPaydays = paydays.toList()..sort();
+    final calendarLimit =
+        orderedPaydays.firstOrNull ?? DateTime(today.year, today.month + 1);
+    final boundaries = [
+      for (
+        var month = DateTime(firstDay.year, firstDay.month);
+        month.isBefore(calendarLimit);
+        month = DateTime(month.year, month.month + 1)
+      )
+        month,
+      ...orderedPaydays,
+      DateTime(today.year, today.month, today.day + 1),
+    ];
+    return [
+      for (var i = 0; i < boundaries.length - 1; i++)
+        DateSpan(boundaries[i], boundaries[i + 1]),
+    ];
+  }
+
+  DateSpan reportingPeriod(DateTime reference) {
+    final periods = reportingPeriods;
+    return periods.where((period) => period.contains(reference)).firstOrNull ??
+        (reference.isBefore(periods.first.start)
+            ? DateSpan.month(reference.toLocal())
+            : periods.last);
+  }
+
+  ({int income, int expenses, int excludedIncome, List<int> trend}) cashFlow(
+    DateSpan span,
+  ) {
+    // UTC calendar dates give day offsets even across daylight-saving changes.
+    int dayNumber(DateTime date) {
+      final local = date.toLocal();
+      return DateTime.utc(
+            local.year,
+            local.month,
+            local.day,
+          ).millisecondsSinceEpoch ~/
+          Duration.millisecondsPerDay;
+    }
+
+    final startDay = dayNumber(span.start);
+    final daily = List<int>.filled(dayNumber(span.end) - startDay, 0);
     var income = 0;
     var expenses = 0;
     var excludedIncome = 0;
     for (final entry in inSpan(span)) {
-      final dayIndex = entry.date.toLocal().day - 1;
+      final dayIndex = dayNumber(entry.date) - startDay;
       switch (entry.type) {
         case EntryType.income when entry.includeInCashFlow:
           income += entry.amount;
@@ -432,8 +492,13 @@ class Ledger extends ChangeNotifier {
     return Map.fromEntries(sorted);
   }
 
+  DateSpan budgetSpan(Budget budget, DateTime reference) =>
+      budget.period == BudgetPeriod.monthly
+      ? reportingPeriod(reference)
+      : budget.period.span(reference);
+
   int budgetUsage(Budget budget, DateTime reference) =>
-      spending(budget.period.span(reference), category: budget.category);
+      spending(budgetSpan(budget, reference), category: budget.category);
 
   Budget? preferredBudget(Category? category) {
     final matches = _budgets.where((item) => item.category == category);

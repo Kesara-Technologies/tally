@@ -496,8 +496,7 @@ class _BudgetDetailsState extends State<BudgetDetails> {
       );
     }
     final used = ledger.budgetUsage(budget, widget.reference);
-    final span = budget.period.span(widget.reference);
-    final lastDay = DateTime(span.end.year, span.end.month, span.end.day - 1);
+    final span = ledger.budgetSpan(budget, widget.reference);
     final category = budget.category;
     final visual = category == null
         ? (
@@ -546,7 +545,12 @@ class _BudgetDetailsState extends State<BudgetDetails> {
                 DetailLine('Period', budget.period.label),
                 DetailLine(
                   'Dates',
-                  '${shortDate(span.start)} – ${fullDate(lastDay)}',
+                  reportingDateRange(
+                    span,
+                    current:
+                        budget.period == BudgetPeriod.monthly &&
+                        span.contains(ledger.now),
+                  ),
                 ),
                 DetailLine('Budget limit', masked(context, budget.limit)),
                 DetailLine('Spent', masked(context, used)),

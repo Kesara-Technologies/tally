@@ -22,9 +22,9 @@ The APK supports Android 7.0 (API 24) and later on ARM64, 32-bit ARM, and x86-64
 
 ## Use Tally
 
-- **Transactions** lets you add expenses, income, and transfers, or search and filter your history. Itemise purchases when you want parts of one expense to count toward different spending categories. To credit income to an account without counting it in the monthly cash-flow summary or chart, turn off **Include in net cash flow**.
+- **Transactions** lets you add expenses, income, and transfers, or search and filter your history. For expenses, enter each item's unit price, quantity, and category. Tally adds up the items to calculate the expense total. Turn on **Start new pay period** when adding or editing a paycheck to start a period on its recorded date. Use **Include in net cash flow** to control whether income counts toward the cash-flow total and chart.
 - **Accounts** shows balances, monthly activity, and account history. Open **Manage** and drag the handles to reorder accounts. Active accounts appear above archived ones. Use **Adjust account balance** to record a correction with a reason.
-- **Analysis** breaks down spending by category and month, shows spending trends, and tracks weekly, monthly, and yearly budget goals. Tap the month label to jump to another month or year. Scroll to **Backup & restore** to export or restore the ledger.
+- **Analysis** shows a date range and spending breakdown for each pay period. Use the arrows to move between periods. Pay-period spending limits reset on each marked payday. Weekly and yearly goals follow their calendar schedules. Earlier history uses calendar-month ranges up to the first marked payday. Scroll to **Backup & restore** to export or restore the ledger.
 
 On Android 12 and later, Tally follows the system's wallpaper-based colours. Tally's mint palette is the fallback.
 

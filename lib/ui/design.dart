@@ -287,6 +287,30 @@ Future<bool> confirmAction(
   ),
   Category.education => (icon: Icons.school_outlined, color: Color(0xFFADCDE7)),
   Category.household => (icon: Icons.home_outlined, color: Color(0xFFD6CA96)),
+  Category.supermarketFood => (
+    icon: Icons.shopping_basket_outlined,
+    color: Color(0xFFAADD91),
+  ),
+  Category.utility => (
+    icon: Icons.electric_bolt_outlined,
+    color: Color(0xFFE2CC80),
+  ),
+  Category.car => (
+    icon: Icons.directions_car_outlined,
+    color: Color(0xFF9CAFE5),
+  ),
+  Category.consumables => (
+    icon: Icons.inventory_2_outlined,
+    color: Color(0xFFDAAA95),
+  ),
+  Category.longTermItems => (
+    icon: Icons.chair_outlined,
+    color: Color(0xFFC0ACE7),
+  ),
+  Category.pocketMoney => (
+    icon: Icons.payments_outlined,
+    color: Color(0xFFA0D5D2),
+  ),
   Category.other => (icon: Icons.category_outlined, color: Palette.secondary),
   Category.salary => (icon: Icons.south_west_rounded, color: Palette.income),
   Category.freelance => (

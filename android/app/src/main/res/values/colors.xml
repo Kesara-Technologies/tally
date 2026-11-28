@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="tally_background">#191E26</color>
+    <color name="tally_launcher_background">#213731</color>
 </resources>

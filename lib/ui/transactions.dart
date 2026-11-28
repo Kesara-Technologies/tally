@@ -226,26 +226,29 @@ class _TransactionsViewState extends State<TransactionsView> {
                         }),
                       ),
                       if (filtered.isEmpty)
-                        EmptyPanel(
-                          icon: all.isEmpty
-                              ? Icons.receipt_long_outlined
-                              : Icons.search_off_rounded,
-                          title: all.isEmpty
-                              ? 'No transactions yet'
-                              : 'No matching transactions',
-                          message: all.isEmpty
-                              ? 'Add your first transaction to start tracking your money.'
-                              : 'Try a different search or clear your filters.',
-                          action: all.isEmpty
-                              ? 'Add Transaction'
-                              : 'Clear search and filters',
-                          onAction: all.isEmpty
-                              ? _add
-                              : () => setState(() {
-                                  _search.clear();
-                                  _filters = const _TransactionFilters();
-                                  _type = null;
-                                }),
+                        SizedBox(
+                          width: double.infinity,
+                          child: EmptyPanel(
+                            icon: all.isEmpty
+                                ? Icons.receipt_long_outlined
+                                : Icons.search_off_rounded,
+                            title: all.isEmpty
+                                ? 'No transactions yet'
+                                : 'No matching transactions',
+                            message: all.isEmpty
+                                ? 'Add your first transaction to start tracking your money.'
+                                : 'Try a different search or clear your filters.',
+                            action: all.isEmpty
+                                ? 'Add Transaction'
+                                : 'Clear search and filters',
+                            onAction: all.isEmpty
+                                ? _add
+                                : () => setState(() {
+                                    _search.clear();
+                                    _filters = const _TransactionFilters();
+                                    _type = null;
+                                  }),
+                          ),
                         ),
                     ],
                   ),
@@ -305,8 +308,8 @@ class _CashFlowCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final now = ledger.now;
-    final flow = ledger.monthlyCashFlow(now);
+    final period = ledger.reportingPeriods.last;
+    final flow = ledger.cashFlow(period);
     final colors = Theme.of(context).colorScheme;
     final net = flow.income - flow.expenses;
 
@@ -318,7 +321,7 @@ class _CashFlowCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SummaryHeading(
-            monthLabel(now),
+            reportingDateRange(period, current: true),
             Icons.insights_outlined,
             colors.onSecondaryContainer,
           ),
@@ -339,7 +342,7 @@ class _CashFlowCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Net cash flow this month',
+                      'Net cash flow this period',
                       style: textStyle(11, color: Palette.secondary),
                     ),
                   ],
@@ -448,7 +451,8 @@ class TransactionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ledger = LedgerScope.of(context);
-    final classification = category ?? entry.category;
+    final classification =
+        category ?? entry.category ?? entry.allocations.keys.singleOrNull;
     final visual = classification == null
         ? (icon: typeIcon(entry.type), color: typeColour(entry.type))
         : categoryVisual(classification);
@@ -627,6 +631,8 @@ class _TransactionDetailsState extends State<TransactionDetails> {
                     'Net cash flow',
                     entry.includeInCashFlow ? 'Included' : 'Excluded',
                   ),
+                if (entry.startsPayPeriod)
+                  const DetailLine('Pay period', 'Starts on this date'),
                 DetailLine(
                   entry.type == EntryType.transfer ? 'From account' : 'Account',
                   ledger.accountName(entry.accountId),
@@ -666,7 +672,7 @@ class _TransactionDetailsState extends State<TransactionDetails> {
                                 ),
                                 const SizedBox(height: 3),
                                 Text(
-                                  '${item.quantity} × ${masked(context, item.unitPrice)} · ${(item.category ?? category)?.label ?? 'Other'}',
+                                  '${item.quantity} × ${masked(context, item.unitPrice)} · ${(item.category ?? category ?? Category.other).label}',
                                   style: textStyle(
                                     11,
                                     color: Palette.secondary,
@@ -681,13 +687,14 @@ class _TransactionDetailsState extends State<TransactionDetails> {
                     ),
                   const Divider(),
                   DetailLine(
-                    'Items subtotal',
+                    entry.category == null ? 'Items total' : 'Items subtotal',
                     masked(context, entry.itemSubtotal),
                   ),
-                  DetailLine(
-                    'Unitemised amount',
-                    masked(context, entry.amount - entry.itemSubtotal),
-                  ),
+                  if (entry.itemSubtotal < entry.amount)
+                    DetailLine(
+                      'Unitemised amount',
+                      masked(context, entry.amount - entry.itemSubtotal),
+                    ),
                 ],
               ),
             ),

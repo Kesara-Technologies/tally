@@ -192,39 +192,56 @@ void main() {
   });
 
   testWidgets(
-    'analysis month picker changes the month and animates its figures',
+    'Analysis steps through pay periods with date ranges and animation',
     (tester) async {
-      await launch(tester, Ledger(populatedStorage(), clock: () => testNow));
+      final ledger = Ledger(populatedStorage(), clock: () => testNow);
+      await ledger.load();
+      for (final date in [DateTime(2026, 10, 24), DateTime(2026, 11, 12)]) {
+        await ledger.putEntry(
+          Entry(
+            id: 'paycheck-${date.month}',
+            type: EntryType.income,
+            name: 'Paycheck',
+            amount: 200000,
+            accountId: 'barclays',
+            date: date,
+            category: Category.salary,
+            startsPayPeriod: true,
+          ),
+        );
+      }
+      await launch(tester, ledger);
+      expect(find.text('12 Nov – Today'), findsOneWidget);
       await tap(tester, find.text('Analysis'));
-      await tap(tester, find.text('November 2026'));
-      expect(find.text('Select month'), findsOneWidget);
-
-      Finder monthButton(String label) => find.descendant(
-        of: find.byType(BottomSheet),
-        matching: find.widgetWithText(TextButton, label),
-      );
-      expect(tester.widget<TextButton>(monthButton('Dec')).onPressed, isNull);
-      await tap(tester, find.byTooltip('Previous year'));
-      expect(find.text('2025'), findsOneWidget);
+      expect(find.text('12 Nov – Today'), findsOneWidget);
       expect(
-        tester.widget<TextButton>(monthButton('Dec')).onPressed,
-        isNotNull,
+        tester
+            .widget<IconButton>(
+              find.byWidgetPredicate(
+                (widget) =>
+                    widget is IconButton && widget.tooltip == 'Next period',
+              ),
+            )
+            .onPressed,
+        isNull,
       );
-      await tap(tester, find.byTooltip('Next year'));
-      await tap(tester, monthButton('Sep'));
-      expect(find.text('September 2026'), findsOneWidget);
-      expect(find.text('£1,550.00'), findsWidgets);
 
       double opacity() => tester
           .widget<SliverFadeTransition>(find.byType(SliverFadeTransition))
           .opacity
           .value;
-      await tester.tap(find.byTooltip('Next month'));
+      await tester.tap(find.byTooltip('Previous period'));
       await tester.pump();
       expect(opacity(), lessThan(1));
       await tester.pumpAndSettle();
       expect(opacity(), 1);
-      expect(find.text('October 2026'), findsOneWidget);
+      expect(find.text('24 Oct – 11 Nov 2026'), findsOneWidget);
+      expect(find.text('Select month'), findsNothing);
+
+      await tester.scrollUntilVisible(find.text('Groceries').first, 180);
+      await tap(tester, find.text('Groceries').first);
+      expect(find.text('24 Oct – 11 Nov 2026'), findsOneWidget);
+      await tap(tester, find.byTooltip('Back'));
 
       tester.platformDispatcher.accessibilityFeaturesTestValue =
           FakeAccessibilityFeatures(disableAnimations: true);
@@ -232,11 +249,10 @@ void main() {
         tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
       );
       await tester.pump();
-      await tester.tap(find.byTooltip('Next month'));
-      await tester.pump();
+      await tester.scrollUntilVisible(find.byTooltip('Next period'), -180);
+      await tap(tester, find.byTooltip('Next period'));
       expect(opacity(), 1);
-      await tester.pumpAndSettle();
-      expect(find.text('November 2026'), findsOneWidget);
+      expect(find.text('12 Nov – Today'), findsOneWidget);
     },
   );
 
@@ -249,6 +265,18 @@ void main() {
     expect(find.text('£2,932.65'), findsOneWidget);
 
     final search = find.widgetWithText(TextField, 'Search transactions...');
+    await tester.enterText(search, 'no matching item');
+    await tester.pumpAndSettle();
+    expect(find.text('No matching transactions'), findsOneWidget);
+    expect(
+      tester.getRect(find.byType(EmptyPanel)).left,
+      tester.getRect(search).left,
+    );
+    expect(
+      tester.getRect(find.byType(EmptyPanel)).right,
+      tester.getRect(search).right,
+    );
+
     await tester.enterText(search, 'washing-up liquid');
     await tester.pumpAndSettle();
     expect(find.text('Tesco'), findsOneWidget);
@@ -267,10 +295,10 @@ void main() {
     await tap(tester, find.byTooltip('Back'));
 
     await tap(tester, find.text('Analysis'));
-    expect(find.text('Monthly spending'), findsOneWidget);
+    expect(find.text('Spending this period'), findsOneWidget);
     expect(find.text('£2,932.65'), findsWidgets);
-    await tap(tester, find.byTooltip('Previous month'));
-    expect(find.text('October 2026'), findsOneWidget);
+    await tap(tester, find.byTooltip('Previous period'));
+    expect(find.text('1 Oct – 31 Oct 2026'), findsOneWidget);
     expect(find.text('£1,420.00'), findsWidgets);
     await tap(tester, find.byTooltip('Hide amounts'));
     expect(find.text('£1,420.00'), findsNothing);
@@ -290,25 +318,26 @@ void main() {
       final oldBalance = ledger.balance(ledger.account('monzo')!);
       await tap(tester, find.byTooltip('Add transaction'));
       expect(find.text('Add Transaction'), findsOneWidget);
-      await tester.enterText(
-        find.widgetWithText(TextFormField, '0.00'),
-        '12.34',
-      );
+      expect(find.text('Total spent'), findsOneWidget);
+      expect(find.widgetWithText(TextFormField, '0.00'), findsNothing);
+      expect(find.text('Choose category'), findsNothing);
+      expect(find.byType(Switch), findsNothing);
       await tester.enterText(
         find.widgetWithText(TextFormField, 'e.g. Tesco'),
         'Corner shop',
       );
-      await tap(tester, find.text('Choose category'));
-      await tap(tester, find.text('Groceries'));
-      await tap(tester, find.byType(Switch));
-      await tap(tester, find.text('Add Item'));
       final itemName = find.widgetWithText(TextFormField, 'Item name');
       await tester.ensureVisible(itemName);
       await tester.enterText(itemName, 'Dish soap');
       final price = find.widgetWithText(TextFormField, 'Unit price');
       await tester.ensureVisible(price);
       await tester.enterText(price, '2.34');
-      await tap(tester, find.text('Inherit Groceries'));
+      await tester.pump();
+      expect(find.text('−£2.34'), findsOneWidget);
+      await tap(tester, find.text('Save Expense'));
+      expect(find.text('Choose a category for this item'), findsOneWidget);
+      expect(ledger.balance(ledger.account('monzo')!), oldBalance);
+      await tap(tester, find.text('Choose item category'));
       await tester.scrollUntilVisible(
         find.text('Household'),
         100,
@@ -318,6 +347,18 @@ void main() {
         ),
       );
       await tap(tester, find.text('Household'));
+      await tap(tester, find.text('Add another item'));
+      await tester.ensureVisible(itemName.last);
+      await tester.enterText(itemName.last, 'Milk');
+      await tester.ensureVisible(price.last);
+      await tester.enterText(price.last, '5.00');
+      final quantity = find.widgetWithText(TextFormField, 'Quantity').last;
+      await tester.ensureVisible(quantity);
+      await tester.enterText(quantity, '2');
+      await tester.pump();
+      expect(find.text('−£12.34'), findsOneWidget);
+      await tap(tester, find.text('Choose item category'));
+      await tap(tester, find.text('Groceries'));
       await tap(tester, find.text('Save Expense'));
 
       expect(ledger.balance(ledger.account('monzo')!), oldBalance - 1234);
@@ -328,17 +369,25 @@ void main() {
       final entry = ledger.entries.firstWhere(
         (entry) => entry.name == 'Corner shop',
       );
+      expect(entry.category, isNull);
+      expect(entry.itemSubtotal, 1234);
       expect(entry.allocations, {
         Category.household: 234,
         Category.groceries: 1000,
       });
+      final backup = LedgerSnapshot.fromBackup(ledger.exportBackup());
+      expect(
+        backup.entries.firstWhere((item) => item.id == entry.id).allocations,
+        entry.allocations,
+      );
       await tap(tester, find.text('Corner shop'));
+      expect(find.text('Unitemised amount'), findsNothing);
       await tester.scrollUntilVisible(find.text('Edit Transaction'), 200);
       await tap(tester, find.text('Edit Transaction'));
-      await tester.enterText(
-        find.widgetWithText(TextFormField, '12.34'),
-        '14.34',
-      );
+      await tester.ensureVisible(price.last);
+      await tester.enterText(price.last, '6.00');
+      await tester.pump();
+      expect(find.text('−£14.34'), findsOneWidget);
       await tap(tester, find.text('Save Changes'));
       expect(ledger.balance(ledger.account('monzo')!), oldBalance - 1434);
       expect(ledger.entry(entry.id)!.allocations[Category.groceries], 1200);
@@ -350,6 +399,32 @@ void main() {
       expect(find.text('Corner shop'), findsNothing);
     },
   );
+
+  testWidgets('editing a legacy expense preserves its total and categories', (
+    tester,
+  ) async {
+    final ledger = Ledger(populatedStorage(), clock: () => testNow);
+    await launch(tester, ledger);
+    final previous = ledger.entry('sample-2')!;
+    final balance = ledger.totalBalance;
+
+    final search = find.byType(TextField).first;
+    await tester.enterText(search, 'Washing-up liquid');
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Tesco'));
+    await tester.scrollUntilVisible(find.text('Edit Transaction'), 200);
+    await tap(tester, find.text('Edit Transaction'));
+    expect(find.text('−£36.80'), findsOneWidget);
+    expect(find.text('Unitemised purchase'), findsOneWidget);
+    await tap(tester, find.text('Save Changes'));
+
+    final edited = ledger.entry(previous.id)!;
+    expect(edited.category, isNull);
+    expect(edited.amount, previous.amount);
+    expect(edited.allocations, previous.allocations);
+    expect(edited.itemSubtotal, previous.amount);
+    expect(ledger.totalBalance, balance);
+  });
 
   testWidgets('a new installation starts empty and can create an account', (
     tester,
@@ -384,7 +459,7 @@ void main() {
     await tap(tester, find.text('Analysis'));
     await tap(tester, find.byTooltip('Create budget goal'));
     await tester.enterText(find.widgetWithText(TextFormField, '300.00'), '275');
-    await tap(tester, find.text('Monthly'));
+    await tap(tester, find.text('Pay period'));
     await tap(tester, find.text('Weekly'));
     await tap(tester, find.text('Create Goal'));
     final created = ledger.budgets.singleWhere(
@@ -445,20 +520,19 @@ void main() {
     );
     expect(ledger.activity(month, accountId: monzo.id).transfersOut, 20000);
 
-    Entry expense(int amount) => Entry(
+    Entry expense(int amount, int groceries) => Entry(
       id: 'expense-test',
       type: EntryType.expense,
       name: 'Market',
       amount: amount,
       accountId: monzo.id,
       date: testNow,
-      category: Category.groceries,
-      items: const [
-        PurchaseItem('Cleaner', 300, 2, Category.household),
-        PurchaseItem('Milk', 150, 1),
+      items: [
+        const PurchaseItem('Cleaner', 300, 2, Category.household),
+        PurchaseItem('Groceries', groceries, 1, Category.groceries),
       ],
     );
-    await ledger.putEntry(expense(1200));
+    await ledger.putEntry(expense(1200, 600));
     expect(ledger.spending(month, category: Category.groceries), grocery + 600);
     expect(
       ledger.spending(month, category: Category.household),
@@ -470,12 +544,12 @@ void main() {
     );
     expect(ledger.balance(monzo), monzoBalance - 21200);
     await expectLater(
-      ledger.putEntry(expense(400)),
+      ledger.putEntry(expense(400, 600)),
       throwsA(isA<LedgerException>()),
     );
     expect(ledger.balance(monzo), monzoBalance - 21200);
 
-    await ledger.putEntry(expense(1000));
+    await ledger.putEntry(expense(1000, 400));
     expect(ledger.spending(month, category: Category.groceries), grocery + 400);
     expect(
       ledger.spending(month, category: Category.household),
@@ -751,13 +825,13 @@ void main() {
     ledger.dispose();
   });
 
-  testWidgets('income can be excluded from net cash flow and included later', (
+  testWidgets('income can be excluded and later start a pay period', (
     tester,
   ) async {
     final storage = populatedStorage();
     final ledger = Ledger(storage, clock: () => testNow);
     await launch(tester, ledger);
-    final baseline = ledger.monthlyCashFlow(testNow);
+    final baseline = ledger.cashFlow(ledger.reportingPeriods.last);
     final account = ledger.account('monzo')!;
     final balance = ledger.balance(account);
 
@@ -774,14 +848,19 @@ void main() {
       SwitchListTile,
       'Include in net cash flow',
     );
+    final paydayOption = find.widgetWithText(
+      SwitchListTile,
+      'Start new pay period',
+    );
     expect(tester.widget<SwitchListTile>(option).value, isTrue);
+    expect(tester.widget<SwitchListTile>(paydayOption).value, isFalse);
     await tap(tester, option);
     await tap(tester, find.text('Save Income'));
 
     final entry = ledger.entries.firstWhere(
       (entry) => entry.name == 'Reimbursed travel',
     );
-    final flow = ledger.monthlyCashFlow(testNow);
+    final flow = ledger.cashFlow(ledger.reportingPeriods.last);
     expect(entry.includeInCashFlow, isFalse);
     expect(flow.income, baseline.income);
     expect(flow.excludedIncome, 2500);
@@ -815,9 +894,152 @@ void main() {
     await tap(tester, option);
     await tap(tester, find.text('Save Changes'));
 
-    expect(ledger.monthlyCashFlow(testNow).income, baseline.income + 2500);
+    expect(
+      ledger.cashFlow(ledger.reportingPeriods.last).income,
+      baseline.income + 2500,
+    );
     expect(ledger.balance(account), balance + 2500);
     expect(find.text('Included'), findsOneWidget);
+    await tester.pumpAndSettle(const Duration(seconds: 3));
+    await tester.scrollUntilVisible(find.text('Edit Transaction'), 180);
+    await tap(tester, find.text('Edit Transaction'));
+    await tap(tester, paydayOption);
+    await tap(tester, find.text('Save Changes'));
+    expect(ledger.entry(entry.id)?.startsPayPeriod, isTrue);
+    expect(ledger.reportingPeriods.last.start, localDay(testNow));
+    expect(find.text('Starts on this date'), findsOneWidget);
+  });
+
+  test(
+    'recorded paydays split cash flow and budgets across irregular dates',
+    () async {
+      final storage = MemoryStorage()
+        ..data = jsonEncode(
+          LedgerSnapshot(
+            accounts: demoLedger(testNow).accounts,
+            entries: [],
+            budgets: [],
+            hidden: false,
+          ).toJson(),
+        );
+      final now = DateTime(2027, 1, 17, 12);
+      final ledger = Ledger(storage, clock: () => now);
+      await ledger.load();
+      addTearDown(ledger.dispose);
+
+      Entry income(
+        String id,
+        DateTime date, {
+        bool payday = true,
+        bool count = true,
+      }) => Entry(
+        id: id,
+        type: EntryType.income,
+        name: id,
+        amount: 10000,
+        accountId: 'monzo',
+        category: Category.salary,
+        date: date,
+        includeInCashFlow: count,
+        startsPayPeriod: payday,
+      );
+      Future<void> spend(String id, DateTime date, int amount) =>
+          ledger.putEntry(
+            Entry(
+              id: id,
+              type: EntryType.expense,
+              name: id,
+              amount: amount,
+              accountId: 'monzo',
+              date: date,
+              items: [PurchaseItem(id, amount, 1, Category.groceries)],
+            ),
+          );
+
+      await spend('before', DateTime(2026, 11, 2), 700);
+      await spend('fallback', DateTime(2026, 12, 21), 100);
+      await spend('first day', DateTime(2026, 12, 28, 8), 200);
+      await spend('year crossed', DateTime(2027, 1, 3), 300);
+      await spend('second day', DateTime(2027, 1, 14, 8), 400);
+      expect(ledger.reportingPeriods.last.start, DateTime(2027, 1));
+      await ledger.putEntry(
+        income('ordinary', DateTime(2027, 1, 5), payday: false),
+      );
+      await ledger.putEntry(income('first', DateTime(2026, 12, 28, 9)));
+      await ledger.putEntry(
+        income('second', DateTime(2027, 1, 14, 9), count: false),
+      );
+      await ledger.putEntry(income('extra', DateTime(2027, 1, 14, 11)));
+      final periods = ledger.reportingPeriods;
+      expect(periods.map((period) => period.start), [
+        DateTime(2026, 11),
+        DateTime(2026, 12),
+        DateTime(2026, 12, 28),
+        DateTime(2027, 1, 14),
+      ]);
+      expect(periods[1].lastDay, DateTime(2026, 12, 27));
+      expect(periods[2].lastDay, DateTime(2027, 1, 13));
+      expect(periods.last.lastDay, localDay(now));
+      final budget = Budget.fromJson({
+        'id': 'old-monthly',
+        'limit': 1500,
+        'period': 'monthly',
+        'category': 'groceries',
+      });
+      await ledger.putBudget(budget);
+      expect(ledger.budgetUsage(budget, periods[1].lastDay), 100);
+      expect(ledger.budgetUsage(budget, periods[2].lastDay), 500);
+      expect(ledger.budgetUsage(budget, now), 400);
+      const weekly = Budget('week', 1500, BudgetPeriod.weekly);
+      const yearly = Budget('year', 1500, BudgetPeriod.yearly);
+      expect(ledger.budgetSpan(weekly, now).start, DateTime(2027, 1, 11));
+      expect(ledger.budgetSpan(yearly, now).start, DateTime(2027));
+      expect(ledger.cashFlow(periods[2]).trend.last, 19500);
+      final cash = ledger.cashFlow(periods.last);
+      expect(cash.income, 10000);
+      expect(cash.excludedIncome, 10000);
+      expect(cash.trend, [0, 9600, 9600, 9600, 9600]);
+
+      final restored = Ledger(MemoryStorage(), clock: () => now);
+      addTearDown(restored.dispose);
+      await restored.restoreBackup(
+        LedgerSnapshot.fromBackup(ledger.exportBackup()),
+      );
+      expect(restored.entry('second')?.startsPayPeriod, isTrue);
+      expect(restored.entry('ordinary')?.startsPayPeriod, isFalse);
+      expect(restored.budgetUsage(restored.budget(budget.id)!, now), 400);
+      await restored.deleteEntry('extra');
+      expect(restored.reportingPeriods.last.start, DateTime(2027, 1, 14));
+      await restored.putEntry(income('second', DateTime(2027, 1, 16)));
+      expect(restored.reportingPeriods.last.start, DateTime(2027, 1, 16));
+      await restored.putEntry(
+        income('second', DateTime(2027, 1, 16), payday: false),
+      );
+      expect(restored.reportingPeriods.last.start, DateTime(2026, 12, 28));
+      expect(restored.budgetUsage(budget, now), 900);
+    },
+  );
+
+  test('new expense categories and renamed labels preserve saved IDs', () {
+    const categories = [
+      Category.supermarketFood,
+      Category.utility,
+      Category.car,
+      Category.consumables,
+      Category.longTermItems,
+      Category.pocketMoney,
+      Category.other,
+      Category.eatingOut,
+    ];
+    expect(Category.forType(EntryType.expense), containsAll(categories));
+    expect(
+      Category.forType(EntryType.income)
+          .toSet()
+          .intersection(categories.toSet()),
+      isEmpty,
+    );
+    expect(Category.values.byName('other').label, 'Sundry');
+    expect(Category.values.byName('eatingOut').label, 'Dine Out');
   });
 
   test('GBP input validates grouping and preserves exact pennies', () {
