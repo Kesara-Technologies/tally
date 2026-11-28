@@ -339,14 +339,14 @@ void main() {
       expect(ledger.balance(ledger.account('monzo')!), oldBalance);
       await tap(tester, find.text('Choose item category'));
       await tester.scrollUntilVisible(
-        find.text('Household'),
+        find.text('Consumables'),
         100,
         scrollable: find.descendant(
           of: find.byType(BottomSheet),
           matching: find.byType(Scrollable),
         ),
       );
-      await tap(tester, find.text('Household'));
+      await tap(tester, find.text('Consumables'));
       await tap(tester, find.text('Add another item'));
       await tester.ensureVisible(itemName.last);
       await tester.enterText(itemName.last, 'Milk');
@@ -358,7 +358,7 @@ void main() {
       await tester.pump();
       expect(find.text('−£12.34'), findsOneWidget);
       await tap(tester, find.text('Choose item category'));
-      await tap(tester, find.text('Groceries'));
+      await tap(tester, find.text('Supermarket Food'));
       await tap(tester, find.text('Save Expense'));
 
       expect(ledger.balance(ledger.account('monzo')!), oldBalance - 1234);
@@ -372,8 +372,8 @@ void main() {
       expect(entry.category, isNull);
       expect(entry.itemSubtotal, 1234);
       expect(entry.allocations, {
-        Category.household: 234,
-        Category.groceries: 1000,
+        Category.consumables: 234,
+        Category.supermarketFood: 1000,
       });
       final backup = LedgerSnapshot.fromBackup(ledger.exportBackup());
       expect(
@@ -390,7 +390,10 @@ void main() {
       expect(find.text('−£14.34'), findsOneWidget);
       await tap(tester, find.text('Save Changes'));
       expect(ledger.balance(ledger.account('monzo')!), oldBalance - 1434);
-      expect(ledger.entry(entry.id)!.allocations[Category.groceries], 1200);
+      expect(
+        ledger.entry(entry.id)!.allocations[Category.supermarketFood],
+        1200,
+      );
       await tester.pumpAndSettle(const Duration(seconds: 3));
       await tester.scrollUntilVisible(find.text('Delete Transaction'), 200);
       await tap(tester, find.text('Delete Transaction'));
@@ -1020,7 +1023,7 @@ void main() {
     },
   );
 
-  test('new expense categories and renamed labels preserve saved IDs', () {
+  test('only the requested expense categories are selectable', () {
     const categories = [
       Category.supermarketFood,
       Category.utility,
@@ -1031,7 +1034,7 @@ void main() {
       Category.other,
       Category.eatingOut,
     ];
-    expect(Category.forType(EntryType.expense), containsAll(categories));
+    expect(Category.forType(EntryType.expense), unorderedEquals(categories));
     expect(
       Category.forType(EntryType.income)
           .toSet()

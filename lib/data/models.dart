@@ -10,16 +10,16 @@ enum EntryType {
 
 enum Category {
   // Enum names are stored in ledger and backup files.
-  groceries('Groceries'),
+  groceries('Groceries', isRetired: true),
   eatingOut('Dine Out'),
-  shopping('Shopping'),
-  transport('Transport'),
-  bills('Bills'),
-  entertainment('Entertainment'),
-  subscriptions('Subscriptions'),
-  health('Health'),
-  education('Education'),
-  household('Household'),
+  shopping('Shopping', isRetired: true),
+  transport('Transport', isRetired: true),
+  bills('Bills', isRetired: true),
+  entertainment('Entertainment', isRetired: true),
+  subscriptions('Subscriptions', isRetired: true),
+  health('Health', isRetired: true),
+  education('Education', isRetired: true),
+  household('Household', isRetired: true),
   supermarketFood('Supermarket Food'),
   utility('Utility'),
   car('Car'),
@@ -35,12 +35,17 @@ enum Category {
   interest('Interest'),
   otherIncome('Other Income');
 
-  const Category(this.label);
+  const Category(this.label, {this.isRetired = false});
   final String label;
+  final bool isRetired;
 
   bool get isExpense => index <= Category.other.index;
   static List<Category> forType(EntryType type) => values
-      .where((category) => category.isExpense == (type == EntryType.expense))
+      .where(
+        (category) =>
+            !category.isRetired &&
+            category.isExpense == (type == EntryType.expense),
+      )
       .toList();
 }
 

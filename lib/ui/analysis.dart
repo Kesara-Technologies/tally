@@ -729,7 +729,7 @@ class CategoryAnalysis extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 11),
-                if (budget == null)
+                if (budget == null && !category.isRetired)
                   TextButton(
                     onPressed: () => openPage<void>(
                       context,
@@ -738,7 +738,7 @@ class CategoryAnalysis extends StatelessWidget {
                     ),
                     child: const Text('Set a category budget'),
                   )
-                else ...[
+                else if (budget != null) ...[
                   const Divider(height: 1),
                   const SizedBox(height: 6),
                   DetailLine(

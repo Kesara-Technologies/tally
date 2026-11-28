@@ -845,12 +845,13 @@ class _FilterSheetState extends State<_FilterSheet> {
                 final result = await choose(context, 'Filter by category', [
                   const SheetOption('', 'All categories'),
                   for (final category in Category.values)
-                    SheetOption(
-                      category.name,
-                      category.label,
-                      icon: categoryVisual(category).icon,
-                      color: categoryVisual(category).color,
-                    ),
+                    if (!category.isRetired)
+                      SheetOption(
+                        category.name,
+                        category.label,
+                        icon: categoryVisual(category).icon,
+                        color: categoryVisual(category).color,
+                      ),
                 ], selected: _category?.name ?? '');
                 if (mounted && result != null) {
                   setState(
