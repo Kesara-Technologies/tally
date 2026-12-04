@@ -55,7 +55,7 @@ val verifyTallyReleaseSigning by tasks.registering {
         val fingerprint = MessageDigest.getInstance("SHA-256")
             .digest(certificate.encoded)
             .joinToString("") { "%02x".format(it) }
-        check(fingerprint == "ba1a28037ed2eae0f11ddc511f08b2bdbc9724ec3883bf70b6805ea6c14e69e2") {
+        check(fingerprint == "8aa425fa8d6c72c264fa34dfd389676a55f97d26d30c561f85a37c699017bf04") {
             "This signing key does not match published Tally releases."
         }
     }

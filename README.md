@@ -63,7 +63,9 @@ Build the signed release APK with the project's current development signing conf
 flutter build apk --release
 ```
 
-The build writes the APK to `build/app/outputs/flutter-apk/app-release.apk`. Release builds verify that the signing certificate matches the published APKs. Keep a protected backup of the original `~/.android/debug.keystore` outside this repository. A newly generated development key cannot sign an update for existing installs.
+The build writes the APK to `build/app/outputs/flutter-apk/app-release.apk`. Release builds verify that the signing certificate matches the published APKs. Keep a protected backup of `~/.android/debug.keystore` outside this repository. A different key cannot sign an update for existing installs.
+
+Tally 0.3.3 is signed with a new key because the original was lost. Phones with 0.3.2 or earlier cannot update in place: export a backup in **Analysis → Backup & restore**, uninstall Tally, install 0.3.3, then restore the backup.
 
 Before changing the signing key, test upgrades from the published APK at every supported Android version. If a signing change cannot update an existing install, provide an explicit export, reinstall, and restore path before publishing.
 
