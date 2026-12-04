@@ -6,7 +6,6 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 
 import 'ledger_snapshot.dart';
-import 'legacy_demo.dart';
 import 'models.dart';
 import 'storage.dart';
 
@@ -26,6 +25,8 @@ class Ledger extends ChangeNotifier {
   List<Account> _accounts = [];
   List<Entry> _entries = [];
   List<Entry>? _sortedEntries;
+  List<DateSpan>? _periods;
+  DateTime? _periodsDay;
   List<Budget> _budgets = [];
   bool _hidden = false;
   bool _disposed = false;
@@ -69,13 +70,9 @@ class Ledger extends ChangeNotifier {
     final source = await _storage.read();
     if (_disposed) return;
     if (source != null) {
-      final data = jsonDecode(source) as Map<String, dynamic>;
-      _applySnapshot(LedgerSnapshot.fromJson(data));
-      if (data['demo'] == true &&
-          isUnchangedDemo(_accounts, _entries, _budgets)) {
-        await _save(accounts: [], entries: [], budgets: []);
-        return;
-      }
+      _applySnapshot(
+        LedgerSnapshot.fromJson(jsonDecode(source) as Map<String, dynamic>),
+      );
     }
     notifyListeners();
   }
@@ -107,24 +104,29 @@ class Ledger extends ChangeNotifier {
 
   void _applySnapshot(LedgerSnapshot snapshot) {
     _accounts = snapshot.accounts;
-    if (!identical(_entries, snapshot.entries)) _sortedEntries = null;
+    if (!identical(_entries, snapshot.entries)) {
+      _sortedEntries = null;
+      _periods = null;
+    }
     _entries = snapshot.entries;
     _budgets = snapshot.budgets;
     _hidden = snapshot.hidden;
   }
 
-  Uint8List exportBackup() => LedgerSnapshot(
+  LedgerSnapshot get snapshot => LedgerSnapshot(
     accounts: _accounts,
     entries: _entries,
     budgets: _budgets,
     hidden: _hidden,
-  ).toBackup();
+  );
+
+  Uint8List exportBackup() => snapshot.toBackup();
 
   Future<void> restoreBackup(LedgerSnapshot backup) => _serial(() {
     final current = now;
     if (backup.entries.any((entry) => entry.date.isAfter(current))) {
       throw const LedgerException(
-        'This backup contains a future transaction. Check its dates and your device clock.',
+        'This backup contains a transaction dated in the future. Check your device clock and time zone.',
       );
     }
     return _save(
@@ -364,6 +366,15 @@ class Ledger extends ChangeNotifier {
   );
 
   List<DateSpan> get reportingPeriods {
+    final today = localDay(now);
+    if (_periods == null || _periodsDay != today) {
+      _periods = List.unmodifiable(_buildReportingPeriods());
+      _periodsDay = today;
+    }
+    return _periods!;
+  }
+
+  List<DateSpan> _buildReportingPeriods() {
     final current = now;
     final today = localDay(current);
     var firstDay = today;

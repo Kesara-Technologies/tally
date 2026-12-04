@@ -84,9 +84,19 @@ class _BackupPanelState extends State<BackupPanel> {
       );
       if (!confirmed || !mounted) return;
       setState(() => _busy = _BackupAction.restore);
+      final previous = ledger.snapshot;
       await ledger.restoreBackup(backup);
       if (mounted) {
-        feedback(context, 'Backup restored');
+        feedback(
+          context,
+          'Backup restored',
+          action: widget.onRestored != null
+              ? null
+              : SnackBarAction(
+                  label: 'Undo',
+                  onPressed: () => _undoRestore(ledger, previous),
+                ),
+        );
         widget.onRestored?.call();
       }
     } on FormatException catch (error) {
@@ -99,6 +109,15 @@ class _BackupPanelState extends State<BackupPanel> {
       }
     } finally {
       if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  Future<void> _undoRestore(Ledger ledger, LedgerSnapshot previous) async {
+    try {
+      await ledger.restoreBackup(previous);
+      if (mounted) feedback(context, 'Restore undone');
+    } on LedgerException catch (error) {
+      if (mounted) feedback(context, error.message);
     }
   }
 

@@ -13,6 +13,8 @@ class LedgerSnapshot {
 
   static const _backupFormat = 'tally-backup';
   static const _version = 1;
+  // Matches the earliest date the date pickers offer.
+  static final _earliest = DateTime(1900);
 
   factory LedgerSnapshot.fromJson(Map<String, dynamic> data) {
     if (data['version'] != _version) {
@@ -91,6 +93,7 @@ class LedgerSnapshot {
           !accountIds.add(account.id) ||
           account.name.trim().isEmpty ||
           !accountNames.add(account.name.toLowerCase()) ||
+          account.opened.isBefore(_earliest) ||
           account.opening < -maximumAmount ||
           account.opening > maximumAmount ||
           account.colour < 0 ||
@@ -105,6 +108,7 @@ class LedgerSnapshot {
           !entryIds.add(entry.id) ||
           !accountIds.contains(entry.accountId) ||
           entry.name.trim().isEmpty ||
+          entry.date.isBefore(_earliest) ||
           !_isValidEntry(entry, accountIds)) {
         return false;
       }

@@ -1,7 +1,7 @@
 name: budget_app
 description: Tally, a personal finance ledger and budget planner.
 publish_to: none
-version: 0.3.2+10
+version: 0.4.0+11
 
 environment:
   sdk: ^3.13.7
@@ -20,6 +20,8 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  path_provider_platform_interface: ^2.1.2
+  plugin_platform_interface: ^2.1.8
 
 flutter:
   uses-material-design: true

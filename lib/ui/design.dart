@@ -208,11 +208,15 @@ Future<T?> openPage<T>(
 }) => Navigator.of(context)
     .push<T>(MaterialPageRoute(builder: (_) => page, fullscreenDialog: form));
 
-void feedback(BuildContext context, String message) {
+void feedback(BuildContext context, String message, {SnackBarAction? action}) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(
-      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+      SnackBar(
+        content: Text(message),
+        action: action,
+        duration: Duration(seconds: action == null ? 2 : 8),
+      ),
     );
 }
 

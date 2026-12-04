@@ -1,21 +1,6 @@
-import 'dart:convert';
+import 'package:budget_app/data/models.dart';
 
-import 'models.dart';
-
-/// Matches the original saved demo so upgrades can remove untouched sample data.
-bool isUnchangedDemo(
-  List<Account> accounts,
-  List<Entry> entries,
-  List<Budget> budgets,
-) {
-  if (entries.isEmpty) return false;
-  final latest = entries.reduce((a, b) => a.date.isAfter(b.date) ? a : b);
-  final original = demoLedger(latest.date);
-  return jsonEncode(accounts) == jsonEncode(original.accounts) &&
-      jsonEncode(entries) == jsonEncode(original.entries) &&
-      jsonEncode(budgets) == jsonEncode(original.budgets);
-}
-
+/// Sample ledger used as test data.
 ({List<Account> accounts, List<Entry> entries, List<Budget> budgets})
 demoLedger(DateTime now) {
   final entries = <Entry>[];

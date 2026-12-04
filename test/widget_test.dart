@@ -3,7 +3,6 @@ import 'dart:convert';
 
 import 'package:budget_app/data/ledger.dart';
 import 'package:budget_app/data/ledger_snapshot.dart';
-import 'package:budget_app/data/legacy_demo.dart';
 import 'package:budget_app/data/models.dart';
 import 'package:budget_app/data/storage.dart';
 import 'package:budget_app/main.dart';
@@ -14,6 +13,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'demo_fixture.dart';
 
 class MemoryStorage implements LedgerStorage {
   String? data;
@@ -111,22 +112,15 @@ final class BackupFile extends PlatformFile {
 
 final testNow = DateTime(2026, 11, 18, 15, 42);
 
-MemoryStorage populatedStorage({
-  DateTime? date,
-  bool legacyDemo = false,
-  bool changed = false,
-}) {
+MemoryStorage populatedStorage({DateTime? date}) {
   final original = demoLedger(date ?? testNow);
-  final accounts = [...original.accounts];
-  if (changed) accounts[0] = accounts.first.withStatus(archived: true);
   return MemoryStorage()
     ..data = jsonEncode({
       'version': 1,
-      'accounts': accounts,
+      'accounts': original.accounts,
       'entries': original.entries,
       'budgets': original.budgets,
       'hidden': false,
-      if (legacyDemo) 'demo': true,
     });
 }
 
@@ -708,34 +702,6 @@ void main() {
     },
   );
 
-  test('an untouched legacy demo is cleared on upgrade', () async {
-    final storage = populatedStorage(
-      date: DateTime(2026, 11, 1, 8, 15),
-      legacyDemo: true,
-    );
-    final ledger = Ledger(storage, clock: () => testNow);
-    await ledger.load();
-
-    expect(ledger.accounts, isEmpty);
-    expect(ledger.entries, isEmpty);
-    expect(ledger.budgets, isEmpty);
-    expect(jsonDecode(storage.data!), isNot(contains('demo')));
-    ledger.dispose();
-  });
-
-  test('a legacy ledger with user changes is preserved on upgrade', () async {
-    final storage = populatedStorage(legacyDemo: true, changed: true);
-    final original = storage.data;
-    final ledger = Ledger(storage, clock: () => testNow);
-    await ledger.load();
-
-    expect(ledger.account('monzo')?.archived, isTrue);
-    expect(ledger.entries, isNotEmpty);
-    expect(ledger.budgets, isNotEmpty);
-    expect(storage.data, original);
-    ledger.dispose();
-  });
-
   testWidgets('exports and restores a complete ledger from Analysis', (
     tester,
   ) async {
@@ -780,6 +746,19 @@ void main() {
       find.descendant(of: find.byType(AlertDialog), matching: restore),
     );
     expect(find.text('Backup restored'), findsOneWidget);
+    expect(ledger.exportBackup(), original);
+
+    await tap(tester, find.text('Undo'));
+    expect(find.text('Restore undone'), findsOneWidget);
+    expect(ledger.exportBackup(), modified);
+    await tester.pumpAndSettle(const Duration(seconds: 9));
+    await tester.scrollUntilVisible(restore, 220);
+    await tester.pumpAndSettle();
+    await tap(tester, restore);
+    await tap(
+      tester,
+      find.descendant(of: find.byType(AlertDialog), matching: restore),
+    );
     expect(ledger.exportBackup(), original);
 
     final reopened = Ledger(storage, clock: () => testNow);
@@ -899,6 +878,18 @@ void main() {
       expect(ledger.entries, hasLength(sorted.length - 1));
     },
   );
+
+  test('backups with dates before 1900 are rejected', () {
+    final data = jsonDecode(populatedStorage().data!) as Map<String, dynamic>;
+    final entries = (data['entries'] as List).cast<Map<String, dynamic>>();
+    entries.first['date'] = DateTime(1800).toIso8601String();
+    expect(
+      () => LedgerSnapshot.fromBackup(
+        utf8.encode(jsonEncode({'format': 'tally-backup', ...data})),
+      ),
+      throwsFormatException,
+    );
+  });
 
   test('invalid and incompatible backup files are rejected', () async {
     final ledger = Ledger(populatedStorage(), clock: () => testNow);
