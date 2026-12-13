@@ -8,45 +8,248 @@ enum EntryType {
   final String label;
 }
 
-enum Category {
-  // Enum names are stored in ledger and backup files.
-  groceries('Groceries', isRetired: true),
-  eatingOut('Dine Out'),
-  shopping('Shopping', isRetired: true),
-  transport('Transport', isRetired: true),
-  bills('Bills', isRetired: true),
-  entertainment('Entertainment', isRetired: true),
-  subscriptions('Subscriptions', isRetired: true),
-  health('Health', isRetired: true),
-  education('Education', isRetired: true),
-  household('Household', isRetired: true),
-  supermarketFood('Supermarket Food'),
-  utility('Utility'),
-  car('Car'),
-  consumables('Consumables'),
-  longTermItems('Long Term Items'),
-  pocketMoney('Pocket Money'),
-  other('Sundry'),
-  salary('Salary'),
-  freelance('Freelance'),
-  business('Business'),
-  gifts('Gifts'),
-  refunds('Refunds'),
-  interest('Interest'),
-  otherIncome('Other Income');
+/// Icons a custom category can use. Names are stored in ledger and backup files.
+enum CategoryIcon {
+  tag,
+  cart,
+  pets,
+  travel,
+  fitness,
+  dining,
+  movie,
+  school,
+  home,
+  health,
+  gift,
+  savings,
+  work,
+  child,
+  tools,
+  music,
+}
 
-  const Category(this.label, {this.isRetired = false});
-  final String label;
-  final bool isRetired;
+/// Looks up a category by the id stored in a ledger or backup file.
+typedef CategoryLookup = Category Function(String id);
 
-  bool get isExpense => index <= Category.other.index;
-  static List<Category> forType(EntryType type) => values
+/// A spending or income category.
+///
+/// Built-in categories keep the ids the original enum stored, so older ledgers
+/// load unchanged. Custom categories are created by the user and saved with
+/// the ledger. Two categories are equal when their ids match.
+final class Category {
+  const Category._(
+    this.id,
+    this.label, {
+    required this.isExpense,
+    this.isRetired = false,
+  }) : icon = null,
+       colour = null;
+
+  const Category.custom({
+    required this.id,
+    required this.label,
+    required this.isExpense,
+    required CategoryIcon this.icon,
+    required int this.colour,
+    this.isRetired = false,
+  });
+
+  factory Category.fromJson(Map<String, dynamic> data) => Category.custom(
+    id: data['id'] as String,
+    label: data['name'] as String,
+    isExpense: switch (data['type'] as String) {
+      'expense' => true,
+      'income' => false,
+      _ => throw const FormatException('Unknown category type'),
+    },
+    icon: CategoryIcon.values.byName(data['icon'] as String),
+    colour: data['colour'] as int,
+    isRetired: data['archived'] as bool? ?? false,
+  );
+
+  // Ids and order are stored in ledger files: never rename or reorder.
+  static const groceries = Category._(
+    'groceries',
+    'Groceries',
+    isExpense: true,
+    isRetired: true,
+  );
+  static const eatingOut = Category._('eatingOut', 'Dine Out', isExpense: true);
+  static const shopping = Category._(
+    'shopping',
+    'Shopping',
+    isExpense: true,
+    isRetired: true,
+  );
+  static const transport = Category._(
+    'transport',
+    'Transport',
+    isExpense: true,
+    isRetired: true,
+  );
+  static const bills = Category._(
+    'bills',
+    'Bills',
+    isExpense: true,
+    isRetired: true,
+  );
+  static const entertainment = Category._(
+    'entertainment',
+    'Entertainment',
+    isExpense: true,
+    isRetired: true,
+  );
+  static const subscriptions = Category._(
+    'subscriptions',
+    'Subscriptions',
+    isExpense: true,
+    isRetired: true,
+  );
+  static const health = Category._(
+    'health',
+    'Health',
+    isExpense: true,
+    isRetired: true,
+  );
+  static const education = Category._(
+    'education',
+    'Education',
+    isExpense: true,
+    isRetired: true,
+  );
+  static const household = Category._(
+    'household',
+    'Household',
+    isExpense: true,
+    isRetired: true,
+  );
+  static const supermarketFood = Category._(
+    'supermarketFood',
+    'Supermarket Food',
+    isExpense: true,
+  );
+  static const utility = Category._('utility', 'Utility', isExpense: true);
+  static const car = Category._('car', 'Car', isExpense: true);
+  static const consumables = Category._(
+    'consumables',
+    'Consumables',
+    isExpense: true,
+  );
+  static const longTermItems = Category._(
+    'longTermItems',
+    'Long Term Items',
+    isExpense: true,
+  );
+  static const pocketMoney = Category._(
+    'pocketMoney',
+    'Pocket Money',
+    isExpense: true,
+  );
+  static const other = Category._('other', 'Sundry', isExpense: true);
+  static const salary = Category._('salary', 'Salary', isExpense: false);
+  static const freelance = Category._(
+    'freelance',
+    'Freelance',
+    isExpense: false,
+  );
+  static const business = Category._('business', 'Business', isExpense: false);
+  static const gifts = Category._('gifts', 'Gifts', isExpense: false);
+  static const refunds = Category._('refunds', 'Refunds', isExpense: false);
+  static const interest = Category._('interest', 'Interest', isExpense: false);
+  static const otherIncome = Category._(
+    'otherIncome',
+    'Other Income',
+    isExpense: false,
+  );
+
+  static const builtIn = <Category>[
+    groceries,
+    eatingOut,
+    shopping,
+    transport,
+    bills,
+    entertainment,
+    subscriptions,
+    health,
+    education,
+    household,
+    supermarketFood,
+    utility,
+    car,
+    consumables,
+    longTermItems,
+    pocketMoney,
+    other,
+    salary,
+    freelance,
+    business,
+    gifts,
+    refunds,
+    interest,
+    otherIncome,
+  ];
+  static final _builtInById = {
+    for (final category in builtIn) category.id: category,
+  };
+
+  /// The built-in category with this id. Custom categories need a ledger.
+  static Category named(String id) =>
+      _builtInById[id] ?? (throw const FormatException('Unknown category'));
+  static bool isBuiltInId(String id) => _builtInById.containsKey(id);
+
+  /// Built-in categories offered when adding a transaction of [type].
+  static List<Category> forType(EntryType type) => builtIn
       .where(
         (category) =>
             !category.isRetired &&
             category.isExpense == (type == EntryType.expense),
       )
       .toList();
+
+  final String id;
+  final String label;
+  final bool isExpense;
+
+  /// Hidden from pickers, but still shown on the entries that use it.
+  final bool isRetired;
+
+  /// Set only on custom categories.
+  final CategoryIcon? icon;
+  final int? colour;
+
+  bool get isCustom => icon != null;
+
+  Category copyWith({
+    String? label,
+    CategoryIcon? icon,
+    int? colour,
+    bool? isRetired,
+  }) => Category.custom(
+    id: id,
+    label: label ?? this.label,
+    isExpense: isExpense,
+    icon: icon ?? this.icon!,
+    colour: colour ?? this.colour!,
+    isRetired: isRetired ?? this.isRetired,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': label,
+    'type': isExpense ? 'expense' : 'income',
+    'icon': icon!.name,
+    'colour': colour,
+    'archived': isRetired,
+  };
+
+  @override
+  bool operator ==(Object other) => other is Category && other.id == id;
+
+  @override
+  int get hashCode => id.hashCode;
+
+  @override
+  String toString() => 'Category($id)';
 }
 
 enum AccountType {
@@ -160,13 +363,14 @@ class Account {
 class PurchaseItem {
   const PurchaseItem(this.name, this.unitPrice, this.quantity, [this.category]);
 
-  factory PurchaseItem.fromJson(Map<String, dynamic> data) => PurchaseItem(
+  factory PurchaseItem.fromJson(
+    Map<String, dynamic> data, [
+    CategoryLookup lookup = Category.named,
+  ]) => PurchaseItem(
     data['name'] as String,
     data['price'] as int,
     data['quantity'] as int,
-    data['category'] == null
-        ? null
-        : Category.values.byName(data['category'] as String),
+    data['category'] == null ? null : lookup(data['category'] as String),
   );
 
   final String name;
@@ -179,7 +383,7 @@ class PurchaseItem {
     'name': name,
     'price': unitPrice,
     'quantity': quantity,
-    'category': category?.name,
+    'category': category?.id,
   };
 }
 
@@ -199,7 +403,10 @@ class Entry {
     this.startsPayPeriod = false,
   });
 
-  factory Entry.fromJson(Map<String, dynamic> data) => Entry(
+  factory Entry.fromJson(
+    Map<String, dynamic> data, [
+    CategoryLookup lookup = Category.named,
+  ]) => Entry(
     id: data['id'] as String,
     type: EntryType.values.byName(data['type'] as String),
     name: data['name'] as String,
@@ -208,14 +415,14 @@ class Entry {
     destinationId: data['destination'] as String?,
     category: data['category'] == null
         ? null
-        : Category.values.byName(data['category'] as String),
+        : lookup(data['category'] as String),
     date: DateTime.parse(data['date'] as String),
     notes: data['notes'] as String,
     includeInCashFlow: data['includeInCashFlow'] as bool? ?? true,
     startsPayPeriod: data['startsPayPeriod'] as bool? ?? false,
     items: (data['items'] as List)
         .cast<Map<String, dynamic>>()
-        .map(PurchaseItem.fromJson)
+        .map((item) => PurchaseItem.fromJson(item, lookup))
         .toList(),
   );
 
@@ -243,6 +450,30 @@ class Entry {
       EntryType.income || EntryType.adjustment => amount,
     };
   }
+
+  /// A copy with every category replaced by [replace]'s answer.
+  Entry withCategories(Category? Function(Category category) replace) => Entry(
+    id: id,
+    type: type,
+    name: name,
+    amount: amount,
+    accountId: accountId,
+    date: date,
+    destinationId: destinationId,
+    category: category == null ? null : replace(category!),
+    notes: notes,
+    items: [
+      for (final item in items)
+        PurchaseItem(
+          item.name,
+          item.unitPrice,
+          item.quantity,
+          item.category == null ? null : replace(item.category!),
+        ),
+    ],
+    includeInCashFlow: includeInCashFlow,
+    startsPayPeriod: startsPayPeriod,
+  );
 
   int get itemSubtotal => items.fold(0, (sum, item) => sum + item.total);
 
@@ -277,7 +508,7 @@ class Entry {
     'amount': amount,
     'account': accountId,
     'destination': destinationId,
-    'category': category?.name,
+    'category': category?.id,
     'date': date.toIso8601String(),
     'notes': notes,
     'items': items.map((item) => item.toJson()).toList(),
@@ -290,13 +521,14 @@ class Entry {
 class Budget {
   const Budget(this.id, this.limit, this.period, [this.category]);
 
-  factory Budget.fromJson(Map<String, dynamic> data) => Budget(
+  factory Budget.fromJson(
+    Map<String, dynamic> data, [
+    CategoryLookup lookup = Category.named,
+  ]) => Budget(
     data['id'] as String,
     data['limit'] as int,
     BudgetPeriod.values.byName(data['period'] as String),
-    data['category'] == null
-        ? null
-        : Category.values.byName(data['category'] as String),
+    data['category'] == null ? null : lookup(data['category'] as String),
   );
 
   final String id;
@@ -310,7 +542,7 @@ class Budget {
     'id': id,
     'limit': limit,
     'period': period.name,
-    'category': category?.name,
+    'category': category?.id,
   };
 }
 

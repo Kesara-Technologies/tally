@@ -28,6 +28,7 @@ class Ledger extends ChangeNotifier {
   List<DateSpan>? _periods;
   DateTime? _periodsDay;
   List<Budget> _budgets = [];
+  List<Category> _categories = [];
   bool _hidden = false;
   bool _disposed = false;
   late DateTime _displayDay;
@@ -39,6 +40,7 @@ class Ledger extends ChangeNotifier {
   List<Account> get activeAccounts =>
       _accounts.where((account) => !account.archived).toList();
   List<Budget> get budgets => List.unmodifiable(_budgets);
+  List<Category> get customCategories => List.unmodifiable(_categories);
   List<Entry> get entries => _sortedEntries ??= List.unmodifiable(
     [..._entries]..sort((a, b) => b.date.compareTo(a.date)),
   );
@@ -81,12 +83,14 @@ class Ledger extends ChangeNotifier {
     List<Account>? accounts,
     List<Entry>? entries,
     List<Budget>? budgets,
+    List<Category>? categories,
     bool? hidden,
   }) async {
     final snapshot = LedgerSnapshot(
       accounts: accounts ?? _accounts,
       entries: entries ?? _entries,
       budgets: budgets ?? _budgets,
+      categories: categories ?? _categories,
       hidden: hidden ?? _hidden,
     );
     try {
@@ -110,6 +114,7 @@ class Ledger extends ChangeNotifier {
     }
     _entries = snapshot.entries;
     _budgets = snapshot.budgets;
+    _categories = snapshot.categories;
     _hidden = snapshot.hidden;
   }
 
@@ -117,6 +122,7 @@ class Ledger extends ChangeNotifier {
     accounts: _accounts,
     entries: _entries,
     budgets: _budgets,
+    categories: _categories,
     hidden: _hidden,
   );
 
@@ -133,6 +139,7 @@ class Ledger extends ChangeNotifier {
       accounts: backup.accounts,
       entries: backup.entries,
       budgets: backup.budgets,
+      categories: backup.categories,
       hidden: backup.hidden,
     );
   });
@@ -246,6 +253,7 @@ class Ledger extends ChangeNotifier {
         entries: _replace(_entries, value, (item) => item.id == value.id),
       );
     }
+    value = _withKnownCategories(value, previous);
     if (value.amount <= 0 || value.amount > maximumAmount) {
       throw const LedgerException('Enter an amount greater than zero.');
     }
@@ -299,6 +307,26 @@ class Ledger extends ChangeNotifier {
     );
   });
 
+  /// Swaps in the ledger's current copy of each custom category. Rejects
+  /// categories that were deleted, or archived unless the entry already used them.
+  Entry _withKnownCategories(Entry value, Entry? previous) {
+    final used = {
+      ?previous?.category,
+      for (final item in previous?.items ?? const <PurchaseItem>[])
+        ?item.category,
+    };
+    return value.withCategories((category) {
+      if (!category.isCustom) return category;
+      final current = _categories
+          .where((item) => item.id == category.id)
+          .firstOrNull;
+      if (current == null || (current.isRetired && !used.contains(current))) {
+        throw const LedgerException('Choose an active category.');
+      }
+      return current;
+    });
+  }
+
   void _validateAccount(String? id, Entry? previous) {
     final selected = account(id);
     if (selected == null ||
@@ -320,6 +348,17 @@ class Ledger extends ChangeNotifier {
     if (value.category?.isExpense == false) {
       throw const LedgerException('Choose a spending category.');
     }
+    final chosen = value.category;
+    if (chosen != null && chosen.isCustom) {
+      final current = _categories
+          .where((item) => item.id == chosen.id)
+          .firstOrNull;
+      if (current == null ||
+          (current.isRetired && budget(value.id)?.category != current)) {
+        throw const LedgerException('Choose an active category.');
+      }
+      value = Budget(value.id, value.limit, value.period, current);
+    }
     if (_budgets.any(
       (item) =>
           item.id != value.id &&
@@ -338,6 +377,99 @@ class Ledger extends ChangeNotifier {
   Future<void> deleteBudget(String id) => _serial(
     () => _save(budgets: _budgets.where((item) => item.id != id).toList()),
   );
+
+  Category? categoryById(String id) => Category.isBuiltInId(id)
+      ? Category.named(id)
+      : _categories.where((item) => item.id == id).firstOrNull;
+
+  /// Categories offered when adding a transaction or goal of [type].
+  List<Category> categoriesFor(EntryType type) => [
+    ...Category.forType(type),
+    ..._categories.where(
+      (item) =>
+          !item.isRetired && item.isExpense == (type == EntryType.expense),
+    ),
+  ];
+
+  /// Categories offered when filtering the history of every transaction type.
+  List<Category> get filterCategories => [
+    for (final category in Category.builtIn)
+      if (!category.isRetired) category,
+    for (final category in _categories)
+      if (!category.isRetired || categoryInUse(category)) category,
+  ];
+
+  bool categoryInUse(Category category) =>
+      _budgets.any((item) => item.category == category) ||
+      _entries.any(
+        (entry) =>
+            entry.category == category ||
+            entry.items.any((item) => item.category == category),
+      );
+
+  Future<void> putCategory(Category value) => _serial(() {
+    final name = value.label.trim();
+    if (!value.isCustom || value.id.isEmpty || Category.isBuiltInId(value.id)) {
+      throw const LedgerException('This category could not be saved.');
+    }
+    if (name.isEmpty || name.length > LedgerSnapshot.maxCategoryNameLength) {
+      throw const LedgerException(
+        'Enter a category name of up to ${LedgerSnapshot.maxCategoryNameLength} characters.',
+      );
+    }
+    final previous = _categories
+        .where((item) => item.id == value.id)
+        .firstOrNull;
+    if (previous != null && previous.isExpense != value.isExpense) {
+      throw const LedgerException('A category’s type can’t be changed.');
+    }
+    final lower = name.toLowerCase();
+    if ([
+      ..._categories.where((item) => item.id != value.id),
+      ...Category.builtIn.where((item) => !item.isRetired),
+    ].any(
+      (item) =>
+          item.isExpense == value.isExpense &&
+          item.label.toLowerCase() == lower,
+    )) {
+      throw const LedgerException('A category with this name already exists.');
+    }
+    final saved = value.copyWith(label: name);
+    Category? swap(Category category) =>
+        category.id == saved.id ? saved : category;
+    return _save(
+      categories: _replace(_categories, saved, (item) => item.id == saved.id),
+      entries: previous == null
+          ? null
+          : [for (final entry in _entries) entry.withCategories(swap)],
+      budgets: previous == null
+          ? null
+          : [
+              for (final item in _budgets)
+                Budget(
+                  item.id,
+                  item.limit,
+                  item.period,
+                  item.category == null ? null : swap(item.category!),
+                ),
+            ],
+    );
+  });
+
+  Future<void> deleteCategory(String id) => _serial(() {
+    final current = _categories.where((item) => item.id == id).firstOrNull;
+    if (current == null) {
+      throw const LedgerException('This category could not be found.');
+    }
+    if (categoryInUse(current)) {
+      throw const LedgerException(
+        'This category is used by transactions or goals. Archive it instead.',
+      );
+    }
+    return _save(
+      categories: _categories.where((item) => item.id != id).toList(),
+    );
+  });
 
   int balance(Account account, {DateTime? before}) {
     final opening = before == null || account.opened.isBefore(before)

@@ -848,20 +848,19 @@ class _FilterSheetState extends State<_FilterSheet> {
               onTap: () async {
                 final result = await choose(context, 'Filter by category', [
                   const SheetOption('', 'All categories'),
-                  for (final category in Category.values)
-                    if (!category.isRetired)
-                      SheetOption(
-                        category.name,
-                        category.label,
-                        icon: categoryVisual(category).icon,
-                        color: categoryVisual(category).color,
-                      ),
-                ], selected: _category?.name ?? '');
+                  for (final category in ledger.filterCategories)
+                    SheetOption(
+                      category.id,
+                      category.label,
+                      icon: categoryVisual(category).icon,
+                      color: categoryVisual(category).color,
+                    ),
+                ], selected: _category?.id ?? '');
                 if (mounted && result != null) {
                   setState(
                     () => _category = result.isEmpty
                         ? null
-                        : Category.values.byName(result),
+                        : ledger.categoryById(result),
                   );
                 }
               },

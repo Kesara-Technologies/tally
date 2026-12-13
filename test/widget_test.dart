@@ -143,6 +143,17 @@ Future<void> tap(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
+/// Scrolls the Analysis tab until [target] is on screen, above the nav bar.
+Future<void> scrollAnalysisTo(WidgetTester tester, Finder target) async {
+  for (var i = 0; i < 12 && tester.getCenter(target).dy > 700; i++) {
+    await tester.drag(
+      find.byKey(const PageStorageKey('analysis')),
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+  }
+}
+
 void main() {
   testWidgets('transaction filter labels are vertically centred', (
     tester,
@@ -722,6 +733,7 @@ void main() {
     final export = find.text('Export backup');
     final restore = find.text('Restore backup');
     await tester.scrollUntilVisible(export, 220);
+    await scrollAnalysisTo(tester, export);
     await tap(tester, export);
     expect(picker.saved, original);
     expect(find.text('Backup exported'), findsOneWidget);
@@ -734,6 +746,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.scrollUntilVisible(restore, 220);
+    await scrollAnalysisTo(tester, restore);
     await tester.pumpAndSettle();
     await tap(tester, restore);
     expect(find.text('Restore this backup?'), findsOneWidget);
@@ -753,6 +766,7 @@ void main() {
     expect(ledger.exportBackup(), modified);
     await tester.pumpAndSettle(const Duration(seconds: 9));
     await tester.scrollUntilVisible(restore, 220);
+    await scrollAnalysisTo(tester, restore);
     await tester.pumpAndSettle();
     await tap(tester, restore);
     await tap(
@@ -889,6 +903,212 @@ void main() {
       ),
       throwsFormatException,
     );
+  });
+
+  group('custom categories', () {
+    const pets = Category.custom(
+      id: 'custom-pets',
+      label: 'Pets',
+      isExpense: true,
+      icon: CategoryIcon.pets,
+      colour: 0xFF9FE6BC,
+    );
+
+    Future<Ledger> openLedger([MemoryStorage? storage]) async {
+      final ledger = Ledger(
+        storage ?? populatedStorage(),
+        clock: () => testNow,
+      );
+      await ledger.load();
+      addTearDown(ledger.dispose);
+      return ledger;
+    }
+
+    Entry petExpense(String id) => Entry(
+      id: id,
+      type: EntryType.expense,
+      name: 'Vet',
+      amount: 4500,
+      accountId: 'monzo',
+      date: testNow,
+      items: const [PurchaseItem('Check-up', 4500, 1, pets)],
+    );
+
+    test(
+      'are offered in pickers, usable in entries and goals, and survive backup',
+      () async {
+        final storage = populatedStorage();
+        final ledger = await openLedger(storage);
+        await ledger.putCategory(pets);
+
+        expect(ledger.categoriesFor(EntryType.expense), contains(pets));
+        expect(ledger.categoriesFor(EntryType.income), isNot(contains(pets)));
+        expect(ledger.filterCategories, contains(pets));
+
+        await ledger.putEntry(petExpense('vet'));
+        await ledger.putBudget(
+          const Budget('pet-goal', 5000, BudgetPeriod.weekly, pets),
+        );
+        final month = ledger.reportingPeriod(testNow);
+        expect(ledger.spending(month, category: pets), 4500);
+        expect(ledger.breakdown(month)[pets], 4500);
+
+        final backup = ledger.exportBackup();
+        final reopened = await openLedger(storage);
+        expect(reopened.exportBackup(), backup);
+        expect(reopened.entry('vet')!.items.single.category, pets);
+        expect(reopened.budget('pet-goal')!.category, pets);
+
+        final restored = await openLedger(MemoryStorage());
+        await restored.restoreBackup(LedgerSnapshot.fromBackup(backup));
+        expect(restored.customCategories, [pets]);
+        expect(restored.categoryById('custom-pets')!.label, 'Pets');
+      },
+    );
+
+    test('a version 1 ledger without categories still loads', () async {
+      final storage = populatedStorage();
+      expect(jsonDecode(storage.data!), isNot(contains('categories')));
+      final ledger = await openLedger(storage);
+      expect(ledger.customCategories, isEmpty);
+      await ledger.putCategory(pets);
+      final saved = jsonDecode(storage.data!) as Map<String, dynamic>;
+      expect(saved['version'], 2);
+      expect(saved['categories'], hasLength(1));
+    });
+
+    test('renaming updates every transaction and goal that uses it', () async {
+      final ledger = await openLedger();
+      await ledger.putCategory(pets);
+      await ledger.putEntry(petExpense('vet'));
+      await ledger.putBudget(
+        const Budget('pet-goal', 5000, BudgetPeriod.weekly, pets),
+      );
+
+      await ledger.putCategory(pets.copyWith(label: 'Animals'));
+
+      expect(ledger.entry('vet')!.items.single.category!.label, 'Animals');
+      expect(ledger.budget('pet-goal')!.category!.label, 'Animals');
+      expect(ledger.categoryById('custom-pets')!.label, 'Animals');
+    });
+
+    test('can only be deleted while nothing uses them', () async {
+      final ledger = await openLedger();
+      await ledger.putCategory(pets);
+      await ledger.putEntry(petExpense('vet'));
+
+      await expectLater(
+        ledger.deleteCategory('custom-pets'),
+        throwsA(isA<LedgerException>()),
+      );
+      expect(ledger.customCategories, [pets]);
+
+      await ledger.deleteEntry('vet');
+      await ledger.deleteCategory('custom-pets');
+      expect(ledger.customCategories, isEmpty);
+    });
+
+    test(
+      'archived categories leave pickers but keep existing entries editable',
+      () async {
+        final ledger = await openLedger();
+        await ledger.putCategory(pets);
+        await ledger.putEntry(petExpense('vet'));
+        await ledger.putCategory(pets.copyWith(isRetired: true));
+
+        expect(ledger.categoriesFor(EntryType.expense), isNot(contains(pets)));
+        expect(ledger.filterCategories, contains(pets));
+        await ledger.putEntry(petExpense('vet')); // already uses it
+        await expectLater(
+          ledger.putEntry(petExpense('another')),
+          throwsA(isA<LedgerException>()),
+        );
+        await expectLater(
+          ledger.putBudget(
+            const Budget('new-goal', 5000, BudgetPeriod.weekly, pets),
+          ),
+          throwsA(isA<LedgerException>()),
+        );
+      },
+    );
+
+    test('reject empty, duplicate and built-in names', () async {
+      final ledger = await openLedger();
+      await ledger.putCategory(pets);
+      for (final (index, label) in ['  ', 'pets', 'Sundry', 'x' * 31].indexed) {
+        await expectLater(
+          ledger.putCategory(
+            Category.custom(
+              id: 'custom-new-$index',
+              label: label,
+              isExpense: true,
+              icon: CategoryIcon.tag,
+              colour: 0xFF9FE6BC,
+            ),
+          ),
+          throwsA(isA<LedgerException>()),
+          reason: label,
+        );
+      }
+      // The same name is fine for the other type.
+      await ledger.putCategory(
+        const Category.custom(
+          id: 'custom-pet-income',
+          label: 'Pets',
+          isExpense: false,
+          icon: CategoryIcon.pets,
+          colour: 0xFF9FE6BC,
+        ),
+      );
+      await expectLater(
+        ledger.putCategory(
+          const Category.custom(
+            id: 'custom-pets',
+            label: 'Pets',
+            isExpense: false,
+            icon: CategoryIcon.pets,
+            colour: 0xFF9FE6BC,
+          ),
+        ),
+        throwsA(isA<LedgerException>()),
+        reason: 'type cannot change',
+      );
+    });
+
+    test('backups that reference unknown categories are rejected', () async {
+      final ledger = await openLedger();
+      await ledger.putCategory(pets);
+      await ledger.putEntry(petExpense('vet'));
+      final data = jsonDecode(
+        utf8.decode(ledger.exportBackup()),
+      ) as Map<String, dynamic>;
+      expect(LedgerSnapshot.fromBackup(ledger.exportBackup()), isNotNull);
+
+      data['categories'] = [];
+      expect(
+        () => LedgerSnapshot.fromBackup(utf8.encode(jsonEncode(data))),
+        throwsFormatException,
+      );
+    });
+  });
+
+  testWidgets('custom categories can be created from the Analysis tab', (
+    tester,
+  ) async {
+    final ledger = Ledger(populatedStorage(), clock: () => testNow);
+    await launch(tester, ledger);
+    await tap(tester, find.text('Analysis'));
+    await tester.scrollUntilVisible(find.text('Custom categories'), 220);
+    await tap(tester, find.text('Custom categories'));
+    expect(find.text('No custom categories'), findsOneWidget);
+
+    await tap(tester, find.text('New Category'));
+    await tester.enterText(find.byType(TextFormField), 'Pets');
+    await tap(tester, find.text('Add Category'));
+
+    expect(ledger.customCategories.map((category) => category.label), ['Pets']);
+    expect(find.text('Pets'), findsOneWidget);
+    expect(find.text('Expense'), findsOneWidget);
   });
 
   test('invalid and incompatible backup files are rejected', () async {
@@ -1157,8 +1377,8 @@ void main() {
           .intersection(categories.toSet()),
       isEmpty,
     );
-    expect(Category.values.byName('other').label, 'Sundry');
-    expect(Category.values.byName('eatingOut').label, 'Dine Out');
+    expect(Category.named('other').label, 'Sundry');
+    expect(Category.named('eatingOut').label, 'Dine Out');
   });
 
   test('GBP input validates grouping and preserves exact pennies', () {

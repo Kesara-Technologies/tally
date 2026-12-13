@@ -9,17 +9,27 @@ class LedgerSnapshot {
     required this.entries,
     required this.budgets,
     required this.hidden,
+    this.categories = const [],
   });
 
   static const _backupFormat = 'tally-backup';
-  static const _version = 1;
+  // Version 2 added custom categories. Version 1 files have none.
+  static const _version = 2;
+  static const _oldestVersion = 1;
+  static const maxCategoryNameLength = 30;
   // Matches the earliest date the date pickers offer.
   static final _earliest = DateTime(1900);
 
   factory LedgerSnapshot.fromJson(Map<String, dynamic> data) {
-    if (data['version'] != _version) {
+    if (!_supported(data['version'])) {
       throw const FormatException('Unknown ledger version');
     }
+    final categories = [
+      for (final category in (data['categories'] as List? ?? const []))
+        Category.fromJson(category as Map<String, dynamic>),
+    ];
+    final custom = {for (final category in categories) category.id: category};
+    Category lookup(String id) => custom[id] ?? Category.named(id);
     return LedgerSnapshot(
       accounts: (data['accounts'] as List)
           .cast<Map<String, dynamic>>()
@@ -27,13 +37,14 @@ class LedgerSnapshot {
           .toList(),
       entries: (data['entries'] as List)
           .cast<Map<String, dynamic>>()
-          .map(Entry.fromJson)
+          .map((entry) => Entry.fromJson(entry, lookup))
           .toList(),
       budgets: (data['budgets'] as List)
           .cast<Map<String, dynamic>>()
-          .map(Budget.fromJson)
+          .map((budget) => Budget.fromJson(budget, lookup))
           .toList(),
       hidden: data['hidden'] as bool,
+      categories: categories,
     );
   }
 
@@ -49,7 +60,7 @@ class LedgerSnapshot {
         decoded['format'] != _backupFormat) {
       throw invalid;
     }
-    if (decoded['version'] != _version) {
+    if (!_supported(decoded['version'])) {
       throw const FormatException('This Tally backup version is unsupported.');
     }
 
@@ -74,8 +85,15 @@ class LedgerSnapshot {
   final List<Budget> budgets;
   final bool hidden;
 
+  /// Custom categories only; built-in categories are part of the app.
+  final List<Category> categories;
+
+  static bool _supported(Object? version) =>
+      version is int && version >= _oldestVersion && version <= _version;
+
   Map<String, dynamic> toJson() => {
     'version': _version,
+    'categories': categories,
     'accounts': accounts,
     'entries': entries,
     'budgets': budgets,
@@ -98,6 +116,29 @@ class LedgerSnapshot {
           account.opening > maximumAmount ||
           account.colour < 0 ||
           account.colour > 0xFFFFFFFF) {
+        return false;
+      }
+    }
+
+    final customIds = <String>{};
+    final customNames = <(bool, String)>{};
+    for (final category in categories) {
+      final name = category.label.trim();
+      if (!category.isCustom ||
+          category.id.isEmpty ||
+          Category.isBuiltInId(category.id) ||
+          !customIds.add(category.id) ||
+          name.isEmpty ||
+          name.length > maxCategoryNameLength ||
+          category.colour! < 0 ||
+          category.colour! > 0xFFFFFFFF ||
+          !customNames.add((category.isExpense, name.toLowerCase())) ||
+          Category.builtIn.any(
+            (builtIn) =>
+                !builtIn.isRetired &&
+                builtIn.isExpense == category.isExpense &&
+                builtIn.label.toLowerCase() == name.toLowerCase(),
+          )) {
         return false;
       }
     }

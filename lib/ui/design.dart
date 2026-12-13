@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../data/ledger.dart';
 import '../data/models.dart';
+import 'categories.dart';
 
 abstract final class Palette {
   static const background = Color(0xFF191E26);
@@ -260,78 +261,72 @@ Future<bool> confirmAction(
       false;
 }
 
-({IconData icon, Color color}) categoryVisual(
-  Category category,
-) => switch (category) {
-  Category.groceries => (
-    icon: Icons.shopping_cart_outlined,
-    color: Palette.mint,
-  ),
-  Category.eatingOut => (icon: Icons.coffee_outlined, color: Palette.amber),
-  Category.shopping => (
-    icon: Icons.shopping_bag_outlined,
-    color: Palette.purple,
-  ),
-  Category.transport => (icon: Icons.train_outlined, color: Palette.transfer),
-  Category.bills => (
-    icon: Icons.receipt_long_outlined,
-    color: Color(0xFF85C6BA),
-  ),
-  Category.entertainment => (
-    icon: Icons.confirmation_number_outlined,
-    color: Palette.pink,
-  ),
-  Category.subscriptions => (
-    icon: Icons.subscriptions_outlined,
-    color: Color(0xFFD0A7EF),
-  ),
-  Category.health => (
-    icon: Icons.favorite_border_rounded,
-    color: Palette.expense,
-  ),
-  Category.education => (icon: Icons.school_outlined, color: Color(0xFFADCDE7)),
-  Category.household => (icon: Icons.home_outlined, color: Color(0xFFD6CA96)),
-  Category.supermarketFood => (
-    icon: Icons.shopping_basket_outlined,
-    color: Color(0xFFAADD91),
-  ),
-  Category.utility => (
-    icon: Icons.electric_bolt_outlined,
-    color: Color(0xFFE2CC80),
-  ),
-  Category.car => (
-    icon: Icons.directions_car_outlined,
-    color: Color(0xFF9CAFE5),
-  ),
-  Category.consumables => (
-    icon: Icons.inventory_2_outlined,
-    color: Color(0xFFDAAA95),
-  ),
-  Category.longTermItems => (
-    icon: Icons.chair_outlined,
-    color: Color(0xFFC0ACE7),
-  ),
-  Category.pocketMoney => (
-    icon: Icons.payments_outlined,
-    color: Color(0xFFA0D5D2),
-  ),
-  Category.other => (icon: Icons.category_outlined, color: Palette.secondary),
-  Category.salary => (icon: Icons.south_west_rounded, color: Palette.income),
-  Category.freelance => (
-    icon: Icons.laptop_mac_outlined,
-    color: Palette.income,
-  ),
-  Category.business => (
-    icon: Icons.work_outline_rounded,
-    color: Palette.income,
-  ),
-  Category.gifts => (icon: Icons.card_giftcard_rounded, color: Palette.income),
-  Category.refunds => (icon: Icons.replay_rounded, color: Palette.income),
-  Category.interest => (icon: Icons.percent_rounded, color: Palette.income),
-  Category.otherIncome => (
-    icon: Icons.add_circle_outline_rounded,
-    color: Palette.income,
-  ),
+({IconData icon, Color color}) categoryVisual(Category category) {
+  final custom = category.icon;
+  if (custom != null) {
+    return (icon: categorySymbol(custom), color: Color(category.colour!));
+  }
+  return switch (category.id) {
+    'groceries' => (icon: Icons.shopping_cart_outlined, color: Palette.mint),
+    'eatingOut' => (icon: Icons.coffee_outlined, color: Palette.amber),
+    'shopping' => (icon: Icons.shopping_bag_outlined, color: Palette.purple),
+    'transport' => (icon: Icons.train_outlined, color: Palette.transfer),
+    'bills' => (icon: Icons.receipt_long_outlined, color: Color(0xFF85C6BA)),
+    'entertainment' => (
+      icon: Icons.confirmation_number_outlined,
+      color: Palette.pink,
+    ),
+    'subscriptions' => (
+      icon: Icons.subscriptions_outlined,
+      color: Color(0xFFD0A7EF),
+    ),
+    'health' => (icon: Icons.favorite_border_rounded, color: Palette.expense),
+    'education' => (icon: Icons.school_outlined, color: Color(0xFFADCDE7)),
+    'household' => (icon: Icons.home_outlined, color: Color(0xFFD6CA96)),
+    'supermarketFood' => (
+      icon: Icons.shopping_basket_outlined,
+      color: Color(0xFFAADD91),
+    ),
+    'utility' => (icon: Icons.electric_bolt_outlined, color: Color(0xFFE2CC80)),
+    'car' => (icon: Icons.directions_car_outlined, color: Color(0xFF9CAFE5)),
+    'consumables' => (
+      icon: Icons.inventory_2_outlined,
+      color: Color(0xFFDAAA95),
+    ),
+    'longTermItems' => (icon: Icons.chair_outlined, color: Color(0xFFC0ACE7)),
+    'pocketMoney' => (icon: Icons.payments_outlined, color: Color(0xFFA0D5D2)),
+    'other' => (icon: Icons.category_outlined, color: Palette.secondary),
+    'salary' => (icon: Icons.south_west_rounded, color: Palette.income),
+    'freelance' => (icon: Icons.laptop_mac_outlined, color: Palette.income),
+    'business' => (icon: Icons.work_outline_rounded, color: Palette.income),
+    'gifts' => (icon: Icons.card_giftcard_rounded, color: Palette.income),
+    'refunds' => (icon: Icons.replay_rounded, color: Palette.income),
+    'interest' => (icon: Icons.percent_rounded, color: Palette.income),
+    'otherIncome' => (
+      icon: Icons.add_circle_outline_rounded,
+      color: Palette.income,
+    ),
+    _ => (icon: Icons.category_outlined, color: Palette.secondary),
+  };
+}
+
+IconData categorySymbol(CategoryIcon icon) => switch (icon) {
+  CategoryIcon.tag => Icons.sell_outlined,
+  CategoryIcon.cart => Icons.shopping_cart_outlined,
+  CategoryIcon.pets => Icons.pets_outlined,
+  CategoryIcon.travel => Icons.flight_outlined,
+  CategoryIcon.fitness => Icons.fitness_center_outlined,
+  CategoryIcon.dining => Icons.restaurant_outlined,
+  CategoryIcon.movie => Icons.movie_outlined,
+  CategoryIcon.school => Icons.school_outlined,
+  CategoryIcon.home => Icons.home_outlined,
+  CategoryIcon.health => Icons.favorite_outline_rounded,
+  CategoryIcon.gift => Icons.card_giftcard_rounded,
+  CategoryIcon.savings => Icons.savings_outlined,
+  CategoryIcon.work => Icons.work_outline_rounded,
+  CategoryIcon.child => Icons.child_care_outlined,
+  CategoryIcon.tools => Icons.build_outlined,
+  CategoryIcon.music => Icons.music_note_outlined,
 };
 
 IconData accountSymbol(AccountIcon icon) => switch (icon) {
@@ -943,19 +938,34 @@ Future<T?> choose<T>(
   ),
 );
 
+// Stands for the "New category" row, which is not a real category.
+const _newCategory = Category.custom(
+  id: '',
+  label: 'New category',
+  isExpense: true,
+  icon: CategoryIcon.tag,
+  colour: 0,
+);
+
 Future<Category?> chooseCategory(
   BuildContext context, {
   required EntryType type,
   Category? selected,
-}) => choose(context, 'Choose category', [
-  for (final category in Category.forType(type))
-    SheetOption(
-      category,
-      category.label,
-      icon: categoryVisual(category).icon,
-      color: categoryVisual(category).color,
-    ),
-], selected: selected);
+}) async {
+  final chosen = await choose(context, 'Choose category', [
+    for (final category in LedgerScope.of(context).categoriesFor(type))
+      SheetOption(
+        category,
+        category.label,
+        icon: categoryVisual(category).icon,
+        color: categoryVisual(category).color,
+      ),
+    const SheetOption(_newCategory, 'New category', icon: Icons.add_rounded),
+  ], selected: selected);
+  if (chosen != _newCategory) return chosen;
+  if (!context.mounted) return null;
+  return openPage<Category>(context, CategoryForm(type: type), form: true);
+}
 
 class PrimaryFooter extends StatelessWidget {
   const PrimaryFooter({

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/models.dart';
 import 'backup_panel.dart';
 import 'budgets.dart';
+import 'categories.dart';
 import 'charts.dart';
 import 'design.dart';
 import 'transactions.dart';
@@ -198,7 +199,15 @@ class _AnalysisViewState extends State<AnalysisView>
               ),
               const SliverPadding(
                 padding: EdgeInsets.fromLTRB(20, 21, 20, 28),
-                sliver: SliverToBoxAdapter(child: BackupPanel()),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    children: [
+                      CategoriesPanel(),
+                      SizedBox(height: 21),
+                      BackupPanel(),
+                    ],
+                  ),
+                ),
               ),
             ],
           ),
@@ -435,21 +444,21 @@ class _TrendsState extends State<_Trends> {
                   onTap: () async {
                     final choice = await choose(context, 'Spending category', [
                       const SheetOption('', 'All expenses'),
-                      for (final category in Category.forType(
+                      for (final category in ledger.categoriesFor(
                         EntryType.expense,
                       ))
                         SheetOption(
-                          category.name,
+                          category.id,
                           category.label,
                           icon: categoryVisual(category).icon,
                           color: categoryVisual(category).color,
                         ),
-                    ], selected: _category?.name ?? '');
+                    ], selected: _category?.id ?? '');
                     if (mounted && choice != null) {
                       setState(
                         () => _category = choice.isEmpty
                             ? null
-                            : Category.values.byName(choice),
+                            : ledger.categoryById(choice),
                       );
                     }
                   },
